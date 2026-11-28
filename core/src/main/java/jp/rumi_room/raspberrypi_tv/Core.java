@@ -123,15 +123,6 @@ public class Core {
 		}
 
 		//メニューの既定アイテム
-		add_menu_item(new MenuItem("閉じる", new Runnable() {
-			@Override
-			public void run() {
-				try {
-					close_menu();
-				} catch (IOException e) {
-				}
-			}
-		}));
 		add_menu_item(new MenuItem("終了", new Runnable() {
 			@Override
 			public void run() {
