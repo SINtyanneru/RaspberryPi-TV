@@ -20,11 +20,30 @@
 				padding: 10px;
 			}
 
-			.ADD_QUEUE{
+			.ADD_DIALOG{
+				display: none;
+				position: fixed;
+				inset: 0;
+				background: rgba(0, 0, 0, 0.4);
+				align-items: center;
+				justify-content: center;
+				z-index: 9000;
+			}
+			.ADD_DIALOG.open{
+				display: flex;
+			}
+			.ADD_DIALOG_BOX{
+				width: 400px;
+				max-width: 90vw;
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			}
+			.ADD_DIALOG_BUTTONS{
 				display: flex;
 				gap: 8px;
 			}
-			.ADD_QUEUE INPUT{
+			.ADD_DIALOG_BUTTONS BUTTON{
 				flex: 1;
 			}
 
@@ -94,13 +113,6 @@
 					font-size: 16px;
 				}
 
-				.ADD_QUEUE INPUT{
-					min-width: 0;
-				}
-				.ADD_QUEUE BUTTON{
-					white-space: nowrap;
-				}
-
 				.CONTROLS{
 					display: flex;
 					flex-wrap: wrap;
@@ -137,8 +149,8 @@
 		<H1 CLASS="TITLE">Watch Together</H1>
 		<DIV CLASS="MAIN">
 			<DIV CLASS="PLATE">
-				<DIV CLASS="ADD_QUEUE">
-					<INPUT TYPE="text" ID="URL"><BUTTON onclick="add_queue()">キューに追加</BUTTON>
+				<DIV>
+					<BUTTON onclick="open_add_dialog()">URLを追加</BUTTON>
 				</DIV>
 				<DIV CLASS="NOW_PLAYING" ID="NOW_PLAYING"></DIV>
 				<DIV CLASS="SEEK_ROW">
@@ -160,6 +172,15 @@
 			</DIV>
 			<DIV CLASS="PLATE">
 				<DIV ID="QUEUE_LIST"></DIV>
+			</DIV>
+		</DIV>
+		<DIV CLASS="ADD_DIALOG" ID="ADD_DIALOG">
+			<DIV CLASS="PLATE ADD_DIALOG_BOX">
+				<INPUT TYPE="text" ID="URL" PLACEHOLDER="URL">
+				<DIV CLASS="ADD_DIALOG_BUTTONS">
+					<BUTTON onclick="add_queue()">キューに追加</BUTTON>
+					<BUTTON onclick="dlna()">DLNA</BUTTON>
+				</DIV>
 			</DIV>
 		</DIV>
 	</BODY>
@@ -446,7 +467,7 @@
 				)
 			});
 
-			//URLでないもの等、受け付けられなかったら知らせる
+			//URLでないもの等、受け付けられなかったら知らせる(ダイアログは開いたままにする)
 			let result = null;
 			try {
 				result = await ajax.json();
@@ -456,7 +477,51 @@
 				if (typeof window.alert_dialog == "function") {
 					await window.alert_dialog("追加できませんでした。URLを確認してください。");
 				}
+				return;
+			}
+
+			//追加できたら入力を消してダイアログを閉じる
+			document.getElementById("URL").value = "";
+			close_add_dialog();
+		}
+
+		//追加ダイアログを開く
+		function open_add_dialog() {
+			document.getElementById("ADD_DIALOG").classList.add("open");
+			document.getElementById("URL").focus();
+		}
+
+		//追加ダイアログを閉じる
+		function close_add_dialog() {
+			document.getElementById("ADD_DIALOG").classList.remove("open");
+		}
+
+		//DLNAはまだ未実装
+		async function dlna() {
+			if (typeof window.alert_dialog == "function") {
+				await window.alert_dialog("DLNAはまだ未実装です");
 			}
 		}
+
+		//ダイアログの外側をクリックしたら閉じる
+		document.getElementById("ADD_DIALOG").addEventListener("click", function(event) {
+			if (event.target == this) {
+				close_add_dialog();
+			}
+		});
+
+		//Escで閉じる
+		document.addEventListener("keydown", function(event) {
+			if (event.key == "Escape") {
+				close_add_dialog();
+			}
+		});
+
+		//URL欄でEnterを押したら追加する
+		document.getElementById("URL").addEventListener("keydown", function(event) {
+			if (event.key == "Enter") {
+				add_queue();
+			}
+		});
 	</SCRIPT>
 </HTML>
