@@ -148,8 +148,9 @@ public class Main {
 		try {
 			hdmi_cec = new HdmiCec(HDMI_CEC_PATH);
 			hdmi_cec.init();
-			hdmi_cec.start();
+			//OSD名はstart()で初期化コマンドと一緒に送られるので、start()より前に設定する
 			hdmi_cec.set_osd_name("RaspberryPi TV");
+			hdmi_cec.start();
 			logger.print(SeverityLevel.Ok, "Initialized HDMI-CEC");
 		} catch (Exception ex) {
 			ex.printStackTrace();
