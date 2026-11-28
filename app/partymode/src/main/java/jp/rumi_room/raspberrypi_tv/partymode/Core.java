@@ -78,6 +78,14 @@ public class Core {
 			PlayItem pi = download_item.get();
 			if (pi.get_type() != PlayItemType.YoutubeVideo) continue;
 
+			//ライブはダウンロードできないので、そのまま再生待ちへ回す
+			if (pi.get_live()) {
+				pi.set_downloaded(true);
+				send_log("再生キューに追加(ライブ): " + pi.get_title());
+				Player.add_wait_queue(pi.get_id());
+				continue;
+			}
+
 			try {
 				//キャッシュの場所は追加時に決めたファイルパスから取る（shorts等のURLはURLからIDを引けないため）
 				Path cache_dir = pi.get_file_path().getParent();
@@ -408,6 +416,13 @@ public class Core {
 		return true;
 	}
 
+	//再生する直前にライブが終わっていたアイテムを、通常の動画としてダウンロードへ回し直す
+	public static void requeue_download(PlayItem pi) {
+		pi.set_live(false);
+		pi.set_downloaded(false);
+		download_queue.add(pi.get_id());
+	}
+
 	public static boolean add_play(String input_url, InetAddress adder) throws Exception{
 		//前後の空白は取り除く
 		input_url = input_url.strip();
@@ -439,6 +454,7 @@ public class Core {
 			String author;
 			BufferedImage thumbnail;
 			Path cache_dir;
+			boolean live;
 
 			//動画の概要はキャッシュ(info.json)があればそれを使う。無ければ取得してキャッシュへ書く
 			String url_video_id = get_video_id(url);
@@ -460,12 +476,16 @@ public class Core {
 				title = cached_info.get("title").asText();
 				author = cached_info.get("author").asText();
 				cache_dir = url_cache_dir;
+				//古いキャッシュにはliveが無いので、その場合はfalse
+				JsonNode live_node = cached_info.get("live");
+				live = live_node != null && live_node.asBoolean(false);
 			} else {
 				//動画の概要を取得
 				JsonNode info = YtDlp.get_info(url);
 				video_id = info.get("id").asText().replaceAll("[^A-Za-z0-9_-]", "_");
 				title = info.get("title").asText();
 				author = info.get("uploader").asText();
+				live = YtDlp.is_live(info);
 
 				cache_dir = Main.cache_dir.resolve(video_id);
 				Files.createDirectories(cache_dir);
@@ -476,6 +496,7 @@ public class Core {
 					info_map.put("id", video_id);
 					info_map.put("title", title);
 					info_map.put("author", author);
+					info_map.put("live", live);
 					Files.writeString(cache_dir.resolve("info.json"), JSON_MAPPER.writeValueAsString(info_map));
 				} catch (Exception ex) {
 					//キャッシュは書けなくても続行する
@@ -510,6 +531,7 @@ public class Core {
 				false,
 				0
 			);
+			pi.set_live(live);
 
 			play_queue.add(pi);
 			download_queue.add(pi.get_id());

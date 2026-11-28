@@ -71,6 +71,41 @@ public class YtDlp {
 		return JSON_MAPPER.readTree(json);
 	}
 
+	//ライブ配信中かどうか(get_infoの結果を見る。配信前・配信終了後はfalse)
+	public static boolean is_live(JsonNode info) {
+		JsonNode live_status = info.get("live_status");
+		if (live_status != null) {
+			return live_status.asText().equals("is_live");
+		}
+		JsonNode is_live = info.get("is_live");
+		if (is_live != null) {
+			return is_live.asBoolean(false);
+		}
+		return false;
+	}
+
+	//ライブ配信用のストリームURLを取得する(映像と音声が別URLなら2行返る)
+	public static List<String> get_stream_url_list(URI url) throws Exception {
+		String output = run_capture(make_command(
+			"-g",
+			//ダウンロードと同じく、H.264・1080pまでを優先する
+			"-f", "bv*[vcodec^=avc1][height<=1080]+ba*/bv*[height<=1080]+ba*/bv*+ba*",
+			"--no-playlist",
+			url.toString()
+		));
+		List<String> url_list = new ArrayList<String>();
+		for (String line : output.split("\n")) {
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() == false) {
+				url_list.add(trimmed);
+			}
+		}
+		if (url_list.isEmpty()) {
+			throw new IOException("ストリームURLが取得できなかった");
+		}
+		return url_list;
+	}
+
 	//サムネイル画像を取得する(無ければnull)
 	//info.thumbnailはWebPのことがありImageIOで読めないため、thumbnails一覧から最大のJPEGを選ぶ
 	public static BufferedImage get_thumbnail(URI url) throws Exception {
