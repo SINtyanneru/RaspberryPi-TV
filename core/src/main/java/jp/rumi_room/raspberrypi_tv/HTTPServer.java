@@ -6,6 +6,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import io.javalin.Javalin;
@@ -63,9 +64,17 @@ public class HTTPServer {
 							@Override
 							public void run() {
 								try {
-									byte[] data = ws_queue.take();
-									ctx.send(ByteBuffer.wrap(data));
+									//接続が生きている間、キューを送り続ける
+									while (ctx.session.isOpen()) {
+										byte[] data = ws_queue.poll(1, TimeUnit.SECONDS);
+										if (data == null) {
+											continue;
+										}
+										ctx.send(ByteBuffer.wrap(data));
+									}
 								} catch (InterruptedException ex) {
+									return;
+								} catch (Exception ex) {
 									return;
 								}
 							}
