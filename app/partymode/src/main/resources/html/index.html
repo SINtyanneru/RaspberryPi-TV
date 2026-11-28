@@ -93,6 +93,10 @@
 				author_div.textContent = item.CONTENTS_AUTHOR;
 				text_div.append(author_div);
 
+				let adder_div = document.createElement("DIV");
+				adder_div.textContent = item.ADDER;
+				text_div.append(adder_div);
+
 				item_div.append(text_div);
 
 				let button_div = document.createElement("DIV");
