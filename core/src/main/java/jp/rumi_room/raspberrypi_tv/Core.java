@@ -7,6 +7,8 @@ import java.net.NetworkInterface;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
@@ -210,6 +212,21 @@ public class Core {
 			System.out.println("apt-get upgrade 終了: exit=" + exit_code);
 		} catch (Exception e) {
 			System.out.println("apt-get upgrade に失敗しました: " + e);
+		}
+
+		//依存パッケージを入れる（install_depend.shはリポジトリのルート、つまりbuild/の1つ上にある）
+		try {
+			Path install_depend_path = Path.of(System.getProperty("user.dir"), "..", "install_depend.sh").normalize();
+			if (Files.exists(install_depend_path)) {
+				System.out.println("install_depend.sh を実行します...");
+				Process process = new ProcessBuilder("bash", install_depend_path.toString()).inheritIO().start();
+				int exit_code = process.waitFor();
+				System.out.println("install_depend.sh 終了: exit=" + exit_code);
+			} else {
+				System.out.println("install_depend.sh が見つかりません: " + install_depend_path);
+			}
+		} catch (Exception e) {
+			System.out.println("install_depend.sh の実行に失敗しました: " + e);
 		}
 
 		System.exit(0);
