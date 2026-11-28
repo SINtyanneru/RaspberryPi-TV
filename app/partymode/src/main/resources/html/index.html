@@ -53,6 +53,16 @@
 				margin: 8px 0;
 			}
 
+			.LIVE_BADGE{
+				background: #E60012;
+				color: white;
+				border-radius: 4px;
+				padding: 0 6px;
+				font-size: 12px;
+				font-weight: bold;
+				white-space: nowrap;
+			}
+
 			.SEEK_ROW{
 				display: flex;
 				align-items: center;
@@ -152,7 +162,7 @@
 				<DIV>
 					<BUTTON onclick="open_add_dialog()">URLを追加</BUTTON>
 				</DIV>
-				<DIV CLASS="NOW_PLAYING" ID="NOW_PLAYING"></DIV>
+				<DIV CLASS="NOW_PLAYING"><SPAN ID="NOW_PLAYING"></SPAN> <SPAN ID="NOW_LIVE" CLASS="LIVE_BADGE" STYLE="display: none">LIVE</SPAN></DIV>
 				<DIV CLASS="SEEK_ROW">
 					<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000">
 					<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
@@ -171,6 +181,9 @@
 				</DIV>
 			</DIV>
 			<DIV CLASS="PLATE">
+				<DIV>
+					<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
+				</DIV>
 				<DIV ID="QUEUE_LIST"></DIV>
 			</DIV>
 		</DIV>
@@ -222,7 +235,14 @@
 				let text_div = document.createElement("DIV");
 
 				let title_div = document.createElement("DIV");
-				title_div.textContent = item.CONTENTS_TITLE;
+				if (item.LIVE) {
+					let live_badge = document.createElement("SPAN");
+					live_badge.className = "LIVE_BADGE";
+					live_badge.textContent = "LIVE";
+					title_div.append(live_badge);
+					title_div.append(document.createTextNode(" "));
+				}
+				title_div.append(document.createTextNode(item.CONTENTS_TITLE));
 				text_div.append(title_div);
 
 				let author_div = document.createElement("DIV");
@@ -356,6 +376,7 @@
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
 			document.getElementById("NOW_PLAYING").textContent = data.playing ? data.title : "";
+			document.getElementById("NOW_LIVE").style.display = data.live ? "" : "none";
 			const new_playing_index = data.playing ? data.index : -1;
 			if (new_playing_index != playing_index) {
 				playing_index = new_playing_index;
@@ -383,6 +404,19 @@
 		//キューの編集(結果はSSEのplayqueueで反映される)
 		async function queue_action(id, action) {
 			await fetch("/api/queue/" + id + "/" + action, {
+				method: "POST"
+			});
+		}
+
+		//全消去は誤タップ防止にWebDialogで確認する(読み込めていない場合はそのまま消去する)
+		async function confirm_clear_queue() {
+			if (typeof window.confirm_dialog == "function") {
+				const ok = await window.confirm_dialog("キューを全て消去しますか？");
+				if (ok == false) {
+					return;
+				}
+			}
+			await fetch("/api/queue/clear", {
 				method: "POST"
 			});
 		}

@@ -598,4 +598,9 @@ public class Player {
 	public static void remove_wait_queue(UUID id) {
 		play_wait_queue.remove(id);
 	}
+
+	//待ちキューを全部消す(キュー全消去用)
+	public static void clear_wait_queue() {
+		play_wait_queue.clear();
+	}
 }

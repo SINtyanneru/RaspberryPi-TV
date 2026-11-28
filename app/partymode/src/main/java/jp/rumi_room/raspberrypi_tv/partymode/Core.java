@@ -358,6 +358,19 @@ public class Core {
 		return true;
 	}
 
+	//キューを全部消す(再生中なら停止する)
+	public static void clear_queue() {
+		boolean playing = Player.get_playing_id() != null;
+		while (play_queue.size() > 0) {
+			play_queue.remove(play_queue.size() - 1);
+		}
+		download_queue.clear();
+		Player.clear_wait_queue();
+		if (playing) {
+			Player.stop();
+		}
+	}
+
 	//キューのアイテムを1つ前と入れ替える
 	public static boolean move_playitem_up(UUID id) {
 		return move_playitem(id, -1);
