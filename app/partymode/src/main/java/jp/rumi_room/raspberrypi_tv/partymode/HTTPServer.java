@@ -112,6 +112,15 @@ public class HTTPServer {
 			}
 		});
 
+		//WebDialogライブラリのビルド品
+		app.get("/webdialog.js", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				ctx.header("Content-Type", "text/javascript; charset=UTF-8");
+				ctx.result(Resource.load("/js/webdialog.js").get());
+			}
+		});
+
 		app.get("/api/queue", new Handler() {
 			@Override
 			public void handle(Context ctx) throws Exception {

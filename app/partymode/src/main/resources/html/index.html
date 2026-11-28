@@ -2,6 +2,7 @@
 <HTML>
 	<HEAD>
 		<TITLE>Watch Together</TITLE>
+		<META NAME="viewport" CONTENT="width=device-width, initial-scale=1">
 
 		<LINK REL="stylesheet" HREF="https://rumishistem.co.jp/design/rumishistem.css">
 
@@ -76,6 +77,60 @@
 			.QUEUE_ITEM.drop_after {
 				box-shadow: 0 3px 0 var(--link-color);
 			}
+
+			/*スマホ向け:タップしやすい大きさと、縦積みレイアウトにする*/
+			@media (max-width: 640px) {
+				.MAIN{
+					padding: 5px;
+				}
+				.PLATE{
+					margin: 0.5em 0;
+				}
+
+				BUTTON{
+					min-height: 44px;
+				}
+				INPUT, SELECT{
+					font-size: 16px;
+				}
+
+				.ADD_QUEUE INPUT{
+					min-width: 0;
+				}
+				.ADD_QUEUE BUTTON{
+					white-space: nowrap;
+				}
+
+				.CONTROLS{
+					display: flex;
+					flex-wrap: wrap;
+					gap: 8px;
+				}
+				.CONTROLS BUTTON{
+					flex: 1 1 28%;
+				}
+
+				.SEEK_ROW{
+					flex-wrap: wrap;
+				}
+
+				.QUEUE_ITEM{
+					flex-direction: column;
+					align-items: stretch;
+				}
+				.QUEUE_ITEM IMG{
+					width: 100%;
+					height: auto;
+					aspect-ratio: 16 / 9;
+				}
+				.QUEUE_ITEM > DIV:last-child{
+					display: flex;
+					gap: 8px;
+				}
+				.QUEUE_ITEM > DIV:last-child BUTTON{
+					flex: 1;
+				}
+			}
 		</STYLE>
 	</HEAD>
 	<BODY>
@@ -108,6 +163,10 @@
 			</DIV>
 		</DIV>
 	</BODY>
+	<SCRIPT TYPE="module">
+		import { confirmDialog } from "/webdialog.js";
+		window.confirm_dialog = confirmDialog;
+	</SCRIPT>
 	<SCRIPT>
 		const seek_bar = document.getElementById("SEEK");
 		let seeking = false;
@@ -174,7 +233,7 @@
 				let delete_button = document.createElement("BUTTON");
 				delete_button.textContent = "削除";
 				delete_button.onclick = function() {
-					queue_action(item.ID, "delete");
+					confirm_delete(item.ID);
 				};
 				button_div.append(delete_button);
 
@@ -304,6 +363,17 @@
 			await fetch("/api/queue/" + id + "/" + action, {
 				method: "POST"
 			});
+		}
+
+		//削除は誤タップ防止にWebDialogで確認する(読み込めていない場合はそのまま削除する)
+		async function confirm_delete(id) {
+			if (typeof window.confirm_dialog == "function") {
+				const ok = await window.confirm_dialog("この動画をキューから削除しますか？");
+				if (ok == false) {
+					return;
+				}
+			}
+			queue_action(id, "delete");
 		}
 
 		//字幕セレクタをSSEの内容に合わせる
