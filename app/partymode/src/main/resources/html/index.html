@@ -1,13 +1,60 @@
 <!DOCTYPE html>
 <HTML>
 	<HEAD>
-		<TITLE></TITLE>
+		<TITLE>Watch Together</TITLE>
+
+		<LINK REL="stylesheet" HREF="https://rumishistem.co.jp/design/rumishistem.css">
+
 		<STYLE>
+			.TITLE{
+				height: 48px;
+
+				padding-left: 10px;
+			}
+
+			.MAIN{
+				display: flex;
+				flex-direction: column;
+
+				padding: 10px;
+			}
+
+			.ADD_QUEUE{
+				display: flex;
+				gap: 8px;
+			}
+			.ADD_QUEUE INPUT{
+				flex: 1;
+			}
+
+			.NOW_PLAYING{
+				font-weight: bold;
+
+				margin: 8px 0;
+			}
+
+			.SEEK_ROW{
+				display: flex;
+				align-items: center;
+				gap: 8px;
+			}
+			.SEEK_ROW INPUT{
+				flex: 1;
+			}
+
+			.CONTROLS{
+				margin: 8px 0;
+			}
+
 			.QUEUE_ITEM {
 				display: flex;
 				align-items: center;
 				gap: 8px;
 				margin: 4px 0;
+				padding: 4px;
+
+				border-bottom: solid 1px var(--border-color);
+				border-radius: 5px;
 			}
 			.QUEUE_ITEM IMG {
 				width: 160px;
@@ -15,7 +62,7 @@
 				object-fit: cover;
 			}
 			.QUEUE_ITEM.playing {
-				background: rgba(48, 144, 255, 0.25);
+				background: rgba(168, 237, 234, 0.35);
 			}
 			.QUEUE_ITEM[draggable="true"] {
 				cursor: grab;
@@ -24,34 +71,42 @@
 				opacity: 0.4;
 			}
 			.QUEUE_ITEM.drop_before {
-				box-shadow: 0 -3px 0 rgba(48, 144, 255, 1);
+				box-shadow: 0 -3px 0 var(--link-color);
 			}
 			.QUEUE_ITEM.drop_after {
-				box-shadow: 0 3px 0 rgba(48, 144, 255, 1);
+				box-shadow: 0 3px 0 var(--link-color);
 			}
 		</STYLE>
 	</HEAD>
 	<BODY>
-		<H1>Watch Together</H1>
-		<INPUT TYPE="text" ID="URL"><BUTTON onclick="add_queue()">キューに追加</BUTTON>
-		<DIV>
-			<DIV ID="NOW_PLAYING"></DIV>
-			<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000" STYLE="width: 80%">
-			<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
+		<H1 CLASS="TITLE">Watch Together</H1>
+		<DIV CLASS="MAIN">
+			<DIV CLASS="PLATE">
+				<DIV CLASS="ADD_QUEUE">
+					<INPUT TYPE="text" ID="URL"><BUTTON onclick="add_queue()">キューに追加</BUTTON>
+				</DIV>
+				<DIV CLASS="NOW_PLAYING" ID="NOW_PLAYING"></DIV>
+				<DIV CLASS="SEEK_ROW">
+					<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000">
+					<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
+				</DIV>
+				<DIV CLASS="CONTROLS">
+					<BUTTON onclick="control('prev')">前へ</BUTTON>
+					<BUTTON onclick="control('rewind')">巻き戻し</BUTTON>
+					<BUTTON onclick="control('play')">再生</BUTTON>
+					<BUTTON onclick="control('pause')">一時停止</BUTTON>
+					<BUTTON onclick="control('fast_forward')">早送り</BUTTON>
+					<BUTTON onclick="control('next')">次へ</BUTTON>
+					<BUTTON onclick="control('stop')">停止</BUTTON>
+				</DIV>
+				<DIV>
+					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
+				</DIV>
+			</DIV>
+			<DIV CLASS="PLATE">
+				<DIV ID="QUEUE_LIST"></DIV>
+			</DIV>
 		</DIV>
-		<DIV>
-			<BUTTON onclick="control('prev')">前へ</BUTTON>
-			<BUTTON onclick="control('rewind')">巻き戻し</BUTTON>
-			<BUTTON onclick="control('play')">再生</BUTTON>
-			<BUTTON onclick="control('pause')">一時停止</BUTTON>
-			<BUTTON onclick="control('fast_forward')">早送り</BUTTON>
-			<BUTTON onclick="control('next')">次へ</BUTTON>
-			<BUTTON onclick="control('stop')">停止</BUTTON>
-		</DIV>
-		<DIV>
-			字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
-		</DIV>
-		<DIV ID="QUEUE_LIST"></DIV>
 	</BODY>
 	<SCRIPT>
 		const seek_bar = document.getElementById("SEEK");
