@@ -79,7 +79,8 @@ public class Core {
 			if (pi.get_type() != PlayItemType.YoutubeVideo) continue;
 
 			try {
-				Path cache_dir = Main.cache_dir.resolve(get_video_id(pi.get_url()));
+				//キャッシュの場所は追加時に決めたファイルパスから取る（shorts等のURLはURLからIDを引けないため）
+				Path cache_dir = pi.get_file_path().getParent();
 				if (Files.exists(cache_dir.resolve("video.mkv"))) {
 					pi.set_downloaded(true);
 					send_log("再生キューに追加(キャッシュ済み): " + pi.get_title());
@@ -408,7 +409,23 @@ public class Core {
 	}
 
 	public static boolean add_play(String input_url, InetAddress adder) throws Exception{
-		URI url = URI.create(input_url);
+		//前後の空白は取り除く
+		input_url = input_url.strip();
+
+		//URLとして解釈できないものは受け付けない
+		URI url;
+		try {
+			url = URI.create(input_url);
+		} catch (IllegalArgumentException ex) {
+			return false;
+		}
+		if (url.getHost() == null) {
+			return false;
+		}
+		String scheme = url.getScheme();
+		if ("http".equals(scheme) == false && "https".equals(scheme) == false) {
+			return false;
+		}
 
 		//Youtube
 		if (url.getHost().equals("www.youtube.com") || url.getHost().equals("youtu.be")) {
@@ -504,6 +521,15 @@ public class Core {
 	}
 
 	private static String get_video_id(URI uri) {
+		// /shorts/<ID> のようなパス形式
+		String path = uri.getPath();
+		if (path != null) {
+			String[] part_list = path.split("/");
+			if (part_list.length >= 3 && (part_list[1].equals("shorts") || part_list[1].equals("live") || part_list[1].equals("embed"))) {
+				return part_list[2];
+			}
+		}
+
 		String query = uri.getQuery();
 		if (query == null) {
 			return null;

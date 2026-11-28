@@ -164,7 +164,8 @@
 		</DIV>
 	</BODY>
 	<SCRIPT TYPE="module">
-		import { confirmDialog } from "/webdialog.js";
+		import { alertDialog, confirmDialog } from "/webdialog.js";
+		window.alert_dialog = alertDialog;
 		window.confirm_dialog = confirmDialog;
 	</SCRIPT>
 	<SCRIPT>
@@ -443,7 +444,19 @@
 						"URL": url
 					}
 				)
-			})
+			});
+
+			//URLでないもの等、受け付けられなかったら知らせる
+			let result = null;
+			try {
+				result = await ajax.json();
+			} catch (e) {
+			}
+			if (result == null || result.STATUS == false) {
+				if (typeof window.alert_dialog == "function") {
+					await window.alert_dialog("追加できませんでした。URLを確認してください。");
+				}
+			}
 		}
 	</SCRIPT>
 </HTML>
