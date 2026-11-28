@@ -47,6 +47,12 @@ public class Main {
 			PrintStream tty0 = new PrintStream(new FileOutputStream("/dev/tty0"), true);
 			System.setOut(tty0);
 			System.setErr(tty0);
+
+			//rootで実行する前提（apt-get upgrade等をそのまま呼ぶため）
+			if (System.getProperty("user.name").equals("root") == false) {
+				System.out.println("rootで実行してください。");
+				System.exit(1);
+			}
 		} else {
 			DISPLAY_PATH = "./rtv-display";
 			HDMI_CEC_PATH = "./rtv-cec";

@@ -191,7 +191,7 @@ public class Core {
 		show_topmenu();
 	}
 
-	//アップデート用:Display等を全部閉じて、素のコンソールへ出る
+	//アップデート用:Display等を全部閉じて、apt-get upgradeを実行してから素のコンソールへ出る
 	public static void exit_to_console() {
 		try {
 			Main.display.close();
@@ -201,6 +201,17 @@ public class Core {
 			Main.hdmi_cec.close();
 		} catch (Exception e) {
 		}
+
+		//rootで実行する前提なので、そのままapt-getを呼ぶ
+		try {
+			System.out.println("apt-get upgrade -U -y を実行します...");
+			Process process = new ProcessBuilder("apt-get", "upgrade", "-U", "-y").inheritIO().start();
+			int exit_code = process.waitFor();
+			System.out.println("apt-get upgrade 終了: exit=" + exit_code);
+		} catch (Exception e) {
+			System.out.println("apt-get upgrade に失敗しました: " + e);
+		}
+
 		System.exit(0);
 	}
 
