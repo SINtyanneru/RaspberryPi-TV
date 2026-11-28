@@ -1,6 +1,7 @@
 package jp.rumi_room.raspberrypi_tv;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -15,6 +16,11 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+
+import org.eclipse.jgit.api.CheckoutCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.PullResult;
+import org.eclipse.jgit.lib.TextProgressMonitor;
 
 import jp.rumi_room.raspberrypi_tv.Tool.QrCode;
 import jp.rumi_room.raspberrypi_tv.Type.AppInfo;
@@ -193,8 +199,14 @@ public class Core {
 		show_topmenu();
 	}
 
-	//アップデート用:Display等を全部閉じて、apt-get upgradeを実行してから素のコンソールへ出る
+	//アップデート用:Display等を全部閉じて、更新処理（apt→依存→Git→ビルド）を実行し、成功したら再起動する
 	public static void exit_to_console() {
+		//--devではアップデートは実行できない
+		if (Main.DEV) {
+			System.out.println("アップデートは--devでは実行できません。");
+			return;
+		}
+
 		try {
 			Main.display.close();
 		} catch (Exception e) {
@@ -215,8 +227,9 @@ public class Core {
 		}
 
 		//依存パッケージを入れる（install_depend.shはリポジトリのルート、つまりbuild/の1つ上にある）
+		Path repo_dir = Path.of(System.getProperty("user.dir"), "..").normalize();
 		try {
-			Path install_depend_path = Path.of(System.getProperty("user.dir"), "..", "install_depend.sh").normalize();
+			Path install_depend_path = repo_dir.resolve("install_depend.sh");
 			if (Files.exists(install_depend_path)) {
 				System.out.println("install_depend.sh を実行します...");
 				Process process = new ProcessBuilder("bash", install_depend_path.toString()).inheritIO().start();
@@ -227,6 +240,53 @@ public class Core {
 			}
 		} catch (Exception e) {
 			System.out.println("install_depend.sh の実行に失敗しました: " + e);
+		}
+
+		//JGitでmasterをチェックアウトしてfetch + pullし、ビルドする
+		boolean build_ok = false;
+		try {
+			System.out.println("Git: masterをチェックアウトします...");
+			Git git = Git.open(repo_dir.toFile());
+			try {
+				boolean master_exists = git.getRepository().findRef("refs/heads/master") != null;
+				CheckoutCommand checkout = git.checkout().setName("master");
+				if (master_exists == false) {
+					checkout.setCreateBranch(true);
+					checkout.setStartPoint("origin/master");
+				}
+				checkout.call();
+
+				System.out.println("Git: fetchします...");
+				git.fetch().setProgressMonitor(new TextProgressMonitor(new PrintWriter(System.out))).call();
+
+				System.out.println("Git: pullします...");
+				PullResult pull_result = git.pull().setProgressMonitor(new TextProgressMonitor(new PrintWriter(System.out))).call();
+				if (pull_result.isSuccessful() == false) {
+					throw new IOException("pullに失敗しました");
+				}
+			} finally {
+				git.close();
+			}
+
+			System.out.println("ビルドを開始します...");
+			Process process = new ProcessBuilder("bash", repo_dir.resolve("build.sh").toString()).inheritIO().start();
+			int exit_code = process.waitFor();
+			System.out.println("ビルド終了: exit=" + exit_code);
+			if (exit_code == 0) {
+				build_ok = true;
+			}
+		} catch (Exception e) {
+			System.out.println("Git更新またはビルドに失敗しました: " + e);
+		}
+
+		//ビルドまで成功したら再起動する。失敗したら再起動せず、素のコンソールに残る
+		if (build_ok) {
+			try {
+				System.out.println("再起動します...");
+				new ProcessBuilder("reboot").inheritIO().start();
+			} catch (Exception e) {
+				System.out.println("再起動に失敗しました: " + e);
+			}
 		}
 
 		System.exit(0);
