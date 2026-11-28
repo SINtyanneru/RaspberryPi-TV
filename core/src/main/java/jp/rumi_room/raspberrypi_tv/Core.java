@@ -1,18 +1,29 @@
 package jp.rumi_room.raspberrypi_tv;
 
 import java.io.IOException;
+import java.io.PrintWriter;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import org.eclipse.jgit.api.CheckoutCommand;
+import org.eclipse.jgit.api.Git;
+import org.eclipse.jgit.api.PullResult;
+import org.eclipse.jgit.lib.TextProgressMonitor;
 
 import jp.rumi_room.raspberrypi_tv.Tool.QrCode;
 import jp.rumi_room.raspberrypi_tv.Type.AppInfo;
@@ -86,6 +97,18 @@ public class Core {
 	private static boolean runing_app = false;
 
 	public static void start() throws IOException {
+		//HDMI-CECのリモコン受信をキー入力キューへつなぐ(押した時だけ入れる。離した時は入れない)
+		if (Main.hdmi_cec != null) {
+			Main.hdmi_cec.rx_hook(new Runnable() {
+				@Override
+				public void run() {
+					if (Main.hdmi_cec.get_event() == HdmiCec.EVENT_KEY_PRESS) {
+						key_queue.add((byte) Main.hdmi_cec.get_event_key());
+					}
+				}
+			});
+		}
+
 		//メニュー初期化
 		menu_width = value_clamp(500, Main.display.get_width() / 4);
 		DisplayRect base = new DisplayRect(menu_width * -1, 0, menu_width, Main.display.get_height(), 0xFF, 0xFF, 0xFF, 0xC0);
@@ -136,7 +159,12 @@ public class Core {
 		//トップメニュー初期化
 		topmenu_category.add(new TopMenuCategory("SETTING", "設定", new ArrayList<>(){{
 			add(new TopMenuItem("WHAT", "これについて", Optional.empty()));
-			add(new TopMenuItem("UPDATE", "アップデート", Optional.empty()));
+			add(new TopMenuItem("UPDATE", "アップデート", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					exit_to_console();
+				}
+			})));
 			add(new TopMenuItem("OPEN_SHELL", "シェルを開く", Optional.empty()));
 		}}));
 		topmenu_category.add(new TopMenuCategory("APP", "アプリ", new ArrayList<>()));
@@ -184,6 +212,99 @@ public class Core {
 			}
 		}
 		show_topmenu();
+	}
+
+	//アップデート用:Display等を全部閉じて、更新処理（apt→依存→Git→ビルド）を実行し、成功したら再起動する
+	public static void exit_to_console() {
+		//--devではアップデートは実行できない
+		if (Main.DEV) {
+			System.out.println("アップデートは--devでは実行できません。");
+			return;
+		}
+
+		try {
+			Main.display.close();
+		} catch (Exception e) {
+		}
+		try {
+			Main.hdmi_cec.close();
+		} catch (Exception e) {
+		}
+
+		//rootで実行する前提なので、そのままapt-getを呼ぶ
+		try {
+			System.out.println("apt-get upgrade -U -y を実行します...");
+			Process process = new ProcessBuilder("apt-get", "upgrade", "-U", "-y").inheritIO().start();
+			int exit_code = process.waitFor();
+			System.out.println("apt-get upgrade 終了: exit=" + exit_code);
+		} catch (Exception e) {
+			System.out.println("apt-get upgrade に失敗しました: " + e);
+		}
+
+		//依存パッケージを入れる（install_depend.shはリポジトリのルート、つまりbuild/の1つ上にある）
+		Path repo_dir = Path.of(System.getProperty("user.dir"), "..").normalize();
+		try {
+			Path install_depend_path = repo_dir.resolve("install_depend.sh");
+			if (Files.exists(install_depend_path)) {
+				System.out.println("install_depend.sh を実行します...");
+				Process process = new ProcessBuilder("bash", install_depend_path.toString()).inheritIO().start();
+				int exit_code = process.waitFor();
+				System.out.println("install_depend.sh 終了: exit=" + exit_code);
+			} else {
+				System.out.println("install_depend.sh が見つかりません: " + install_depend_path);
+			}
+		} catch (Exception e) {
+			System.out.println("install_depend.sh の実行に失敗しました: " + e);
+		}
+
+		//JGitでmasterをチェックアウトしてfetch + pullし、ビルドする
+		boolean build_ok = false;
+		try {
+			System.out.println("Git: masterをチェックアウトします...");
+			Git git = Git.open(repo_dir.toFile());
+			try {
+				boolean master_exists = git.getRepository().findRef("refs/heads/master") != null;
+				CheckoutCommand checkout = git.checkout().setName("master");
+				if (master_exists == false) {
+					checkout.setCreateBranch(true);
+					checkout.setStartPoint("origin/master");
+				}
+				checkout.call();
+
+				System.out.println("Git: fetchします...");
+				git.fetch().setProgressMonitor(new TextProgressMonitor(new PrintWriter(System.out))).call();
+
+				System.out.println("Git: pullします...");
+				PullResult pull_result = git.pull().setProgressMonitor(new TextProgressMonitor(new PrintWriter(System.out))).call();
+				if (pull_result.isSuccessful() == false) {
+					throw new IOException("pullに失敗しました");
+				}
+			} finally {
+				git.close();
+			}
+
+			System.out.println("ビルドを開始します...");
+			Process process = new ProcessBuilder("bash", repo_dir.resolve("build.sh").toString()).inheritIO().start();
+			int exit_code = process.waitFor();
+			System.out.println("ビルド終了: exit=" + exit_code);
+			if (exit_code == 0) {
+				build_ok = true;
+			}
+		} catch (Exception e) {
+			System.out.println("Git更新またはビルドに失敗しました: " + e);
+		}
+
+		//ビルドまで成功したら再起動する。失敗したら再起動せず、素のコンソールに残る
+		if (build_ok) {
+			try {
+				System.out.println("再起動します...");
+				new ProcessBuilder("reboot").inheritIO().start();
+			} catch (Exception e) {
+				System.out.println("再起動に失敗しました: " + e);
+			}
+		}
+
+		System.exit(0);
 	}
 
 	private static int value_clamp(int min, int value) {
@@ -690,6 +811,21 @@ public class Core {
 				return;
 			}
 
+			case HdmiCec.KEY_VOLUME_UP: {
+				change_volume(5);
+				return;
+			}
+
+			case HdmiCec.KEY_VOLUME_DOWN: {
+				change_volume(-5);
+				return;
+			}
+
+			case HdmiCec.KEY_MUTE: {
+				toggle_mute();
+				return;
+			}
+
 			case HdmiCec.KEY_BLUE: {
 				if (menu_open) {
 					close_menu();
@@ -708,6 +844,54 @@ public class Core {
 			default: {
 				if (runing_app) App.send_key(keycode);
 			}
+		}
+	}
+
+	//音量を変える(PipeWireのPulse互換に対してpactlでデフォルトシンクを操作する。0〜100%に収める)
+	private static void change_volume(int delta) {
+		try {
+			int current = get_volume();
+			if (current < 0) {
+				//現在値が取れなければ相対指定で変える
+				String relative = delta + "%";
+				if (delta > 0) {
+					relative = "+" + delta + "%";
+				}
+				new ProcessBuilder(Main.PACTL, "set-sink-volume", "@DEFAULT_SINK@", relative).start().waitFor();
+				return;
+			}
+			int target = current + delta;
+			if (target < 0) {
+				target = 0;
+			}
+			if (target > 100) {
+				target = 100;
+			}
+			new ProcessBuilder(Main.PACTL, "set-sink-volume", "@DEFAULT_SINK@", target + "%").start().waitFor();
+		} catch (Exception e) {
+		}
+	}
+
+	//現在の音量(%)を取る(取れなければ-1)
+	private static int get_volume() {
+		try {
+			Process process = new ProcessBuilder(Main.PACTL, "get-sink-volume", "@DEFAULT_SINK@").start();
+			String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+			process.waitFor();
+			Matcher matcher = Pattern.compile("(\\d+)%").matcher(output);
+			if (matcher.find()) {
+				return Integer.parseInt(matcher.group(1));
+			}
+		} catch (Exception e) {
+		}
+		return -1;
+	}
+
+	//ミュートを切り替える
+	private static void toggle_mute() {
+		try {
+			new ProcessBuilder(Main.PACTL, "set-sink-mute", "@DEFAULT_SINK@", "toggle").start().waitFor();
+		} catch (Exception e) {
 		}
 	}
 }

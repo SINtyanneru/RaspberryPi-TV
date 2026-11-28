@@ -39,7 +39,7 @@ public class Subtitle {
 		image = new BufferedImage(Main.screen_width, Main.screen_height, BufferedImage.TYPE_INT_ARGB);
 		g = image.createGraphics();
 		try {
-			font = Font.createFont(Font.TRUETYPE_FONT, new File(System.getProperty("user.home"), ".local/share/fonts/UDEVGothic-Regular.ttf"));
+			font = Font.createFont(Font.TRUETYPE_FONT, new File(Main.base_dir.toFile(), ".local/share/fonts/UDEVGothic-Regular.ttf"));
 		} catch (Exception ex) {
 			font = new Font(Font.SANS_SERIF, Font.PLAIN, 48);
 		}

@@ -72,6 +72,18 @@
 			<artifactId>core</artifactId>
 			<version>3.5.3</version>
 		</dependency>
+
+		<!--JGit(アップデート時のチェックアウト・fetch・pull用。SSH接続も含む)-->
+		<dependency>
+			<groupId>org.eclipse.jgit</groupId>
+			<artifactId>org.eclipse.jgit</artifactId>
+			<version>7.1.0.202411261347-r</version>
+		</dependency>
+		<dependency>
+			<groupId>org.eclipse.jgit</groupId>
+			<artifactId>org.eclipse.jgit.ssh.apache</artifactId>
+			<version>7.1.0.202411261347-r</version>
+		</dependency>
 	</dependencies>
 
 	<build>

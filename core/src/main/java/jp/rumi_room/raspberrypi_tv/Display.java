@@ -67,6 +67,19 @@ public class Display {
 		}
 	}
 
+	//プロセスを終了する。DRMを手放すので、画面はコンソールへ戻る。
+	public synchronized void close() {
+		if (this.process == null) {
+			return;
+		}
+		try {
+			this.out.close();
+		} catch (IOException e) {
+		}
+		this.process.destroy();
+		this.process = null;
+	}
+
 	//オブジェクトを作成し、そのオブジェクトを返す。IDはここで生成して割り当てる。
 	//引数1: ID（u64、ビッグエンディアン）
 	//引数2: 種類（u8）

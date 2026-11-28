@@ -80,7 +80,8 @@ public class App {
 		DisplayText starting_text = Main.display.create_object(new DisplayText(120, Main.display.get_height() / 2, 96, "起動中...", 0x00, 0x00, 0x00, 0xFF));
 
 		ProcessBuilder pb = new ProcessBuilder(app.start_cmd());
-		pb.directory(new File(app.working_dir())); 
+		pb.environment().put("RTV_BASE_DIR", Main.base_dir.toString());
+		pb.directory(new File(app.working_dir()));
 		pb.redirectErrorStream(true);
 
 		Process p = pb.start();

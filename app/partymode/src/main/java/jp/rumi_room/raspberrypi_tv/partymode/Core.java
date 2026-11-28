@@ -31,7 +31,7 @@ public class Core {
 
 	public static void main() throws InterruptedException {
 		try {
-			font = Font.createFont(Font.TRUETYPE_FONT, new File(System.getProperty("user.home"), ".local/share/fonts/UDEVGothic-Regular.ttf"));
+			font = Font.createFont(Font.TRUETYPE_FONT, new File(Main.base_dir.toFile(), ".local/share/fonts/UDEVGothic-Regular.ttf"));
 		} catch (Exception e) {
 			System.exit(1);
 		}
@@ -78,8 +78,17 @@ public class Core {
 			PlayItem pi = download_item.get();
 			if (pi.get_type() != PlayItemType.YoutubeVideo) continue;
 
+			//ライブはダウンロードできないので、そのまま再生待ちへ回す
+			if (pi.get_live()) {
+				pi.set_downloaded(true);
+				send_log("再生キューに追加(ライブ): " + pi.get_title());
+				Player.add_wait_queue(pi.get_id());
+				continue;
+			}
+
 			try {
-				Path cache_dir = Main.cache_dir.resolve(get_video_id(pi.get_url()));
+				//キャッシュの場所は追加時に決めたファイルパスから取る（shorts等のURLはURLからIDを引けないため）
+				Path cache_dir = pi.get_file_path().getParent();
 				if (Files.exists(cache_dir.resolve("video.mkv"))) {
 					pi.set_downloaded(true);
 					send_log("再生キューに追加(キャッシュ済み): " + pi.get_title());
@@ -349,6 +358,19 @@ public class Core {
 		return true;
 	}
 
+	//キューを全部消す(再生中なら停止する)
+	public static void clear_queue() {
+		boolean playing = Player.get_playing_id() != null;
+		while (play_queue.size() > 0) {
+			play_queue.remove(play_queue.size() - 1);
+		}
+		download_queue.clear();
+		Player.clear_wait_queue();
+		if (playing) {
+			Player.stop();
+		}
+	}
+
 	//キューのアイテムを1つ前と入れ替える
 	public static boolean move_playitem_up(UUID id) {
 		return move_playitem(id, -1);
@@ -407,8 +429,31 @@ public class Core {
 		return true;
 	}
 
+	//再生する直前にライブが終わっていたアイテムを、通常の動画としてダウンロードへ回し直す
+	public static void requeue_download(PlayItem pi) {
+		pi.set_live(false);
+		pi.set_downloaded(false);
+		download_queue.add(pi.get_id());
+	}
+
 	public static boolean add_play(String input_url, InetAddress adder) throws Exception{
-		URI url = URI.create(input_url);
+		//前後の空白は取り除く
+		input_url = input_url.strip();
+
+		//URLとして解釈できないものは受け付けない
+		URI url;
+		try {
+			url = URI.create(input_url);
+		} catch (IllegalArgumentException ex) {
+			return false;
+		}
+		if (url.getHost() == null) {
+			return false;
+		}
+		String scheme = url.getScheme();
+		if ("http".equals(scheme) == false && "https".equals(scheme) == false) {
+			return false;
+		}
 
 		//Youtube
 		if (url.getHost().equals("www.youtube.com") || url.getHost().equals("youtu.be")) {
@@ -422,6 +467,7 @@ public class Core {
 			String author;
 			BufferedImage thumbnail;
 			Path cache_dir;
+			boolean live;
 
 			//動画の概要はキャッシュ(info.json)があればそれを使う。無ければ取得してキャッシュへ書く
 			String url_video_id = get_video_id(url);
@@ -443,12 +489,16 @@ public class Core {
 				title = cached_info.get("title").asText();
 				author = cached_info.get("author").asText();
 				cache_dir = url_cache_dir;
+				//古いキャッシュにはliveが無いので、その場合はfalse
+				JsonNode live_node = cached_info.get("live");
+				live = live_node != null && live_node.asBoolean(false);
 			} else {
 				//動画の概要を取得
 				JsonNode info = YtDlp.get_info(url);
 				video_id = info.get("id").asText().replaceAll("[^A-Za-z0-9_-]", "_");
 				title = info.get("title").asText();
 				author = info.get("uploader").asText();
+				live = YtDlp.is_live(info);
 
 				cache_dir = Main.cache_dir.resolve(video_id);
 				Files.createDirectories(cache_dir);
@@ -459,6 +509,7 @@ public class Core {
 					info_map.put("id", video_id);
 					info_map.put("title", title);
 					info_map.put("author", author);
+					info_map.put("live", live);
 					Files.writeString(cache_dir.resolve("info.json"), JSON_MAPPER.writeValueAsString(info_map));
 				} catch (Exception ex) {
 					//キャッシュは書けなくても続行する
@@ -493,6 +544,7 @@ public class Core {
 				false,
 				0
 			);
+			pi.set_live(live);
 
 			play_queue.add(pi);
 			download_queue.add(pi.get_id());
@@ -504,6 +556,15 @@ public class Core {
 	}
 
 	private static String get_video_id(URI uri) {
+		// /shorts/<ID> のようなパス形式
+		String path = uri.getPath();
+		if (path != null) {
+			String[] part_list = path.split("/");
+			if (part_list.length >= 3 && (part_list[1].equals("shorts") || part_list[1].equals("live") || part_list[1].equals("embed"))) {
+				return part_list[2];
+			}
+		}
+
 		String query = uri.getQuery();
 		if (query == null) {
 			return null;

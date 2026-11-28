@@ -54,6 +54,7 @@ public class HTTPServer {
 			}
 			queue.put("CONTENTS_TITLE", title);
 			queue.put("CONTENTS_AUTHOR", pi.get_author());
+			queue.put("LIVE", pi.get_live());
 			queue_list.add(queue);
 		}
 
@@ -112,6 +113,15 @@ public class HTTPServer {
 			}
 		});
 
+		//WebDialogライブラリのビルド品
+		app.get("/webdialog.js", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				ctx.header("Content-Type", "text/javascript; charset=UTF-8");
+				ctx.result(Resource.load("/js/webdialog.js").get());
+			}
+		});
+
 		app.get("/api/queue", new Handler() {
 			@Override
 			public void handle(Context ctx) throws Exception {
@@ -158,6 +168,15 @@ public class HTTPServer {
 				ImageIO.write(image, "jpg", baos);
 				ctx.contentType("image/jpeg");
 				ctx.result(baos.toByteArray());
+			}
+		});
+
+		app.post("/api/queue/clear", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				Core.clear_queue();
+				ctx.status(200);
+				ctx.result("{\"STATUS\": true}");
 			}
 		});
 
@@ -425,6 +444,7 @@ public class HTTPServer {
 							payload.put("index", Core.get_playing_index());
 							payload.put("paused", Player.is_pause());
 							payload.put("title", playing != null ? playing.get_title() : null);
+							payload.put("live", playing != null && playing.get_live());
 							payload.put("subtitles", Player.get_subtitle_list());
 							payload.put("subtitle_selected", Player.get_subtitle_selected());
 							payload.put("position_ms", Player.get_position_ms());

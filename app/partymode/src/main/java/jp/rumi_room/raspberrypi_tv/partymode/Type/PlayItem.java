@@ -21,6 +21,7 @@ public class PlayItem {
 	private boolean downloaded;
 	private boolean error;
 	private int download_progress;
+	private boolean live;
 
 	private boolean played;
 
@@ -94,6 +95,14 @@ public class PlayItem {
 
 	public void set_error(boolean error) {
 		this.error = error;
+	}
+
+	public boolean get_live() {
+		return live;
+	}
+
+	public void set_live(boolean live) {
+		this.live = live;
 	}
 
 	public int get_download_progress() {

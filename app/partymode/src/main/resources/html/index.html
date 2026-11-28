@@ -1,13 +1,90 @@
 <!DOCTYPE html>
 <HTML>
 	<HEAD>
-		<TITLE></TITLE>
+		<TITLE>Watch Together</TITLE>
+		<META NAME="viewport" CONTENT="width=device-width, initial-scale=1">
+
+		<LINK REL="stylesheet" HREF="https://rumishistem.co.jp/design/rumishistem.css">
+
 		<STYLE>
+			.TITLE{
+				height: 48px;
+
+				padding-left: 10px;
+			}
+
+			.MAIN{
+				display: flex;
+				flex-direction: column;
+
+				padding: 10px;
+			}
+
+			.ADD_DIALOG{
+				display: none;
+				position: fixed;
+				inset: 0;
+				background: rgba(0, 0, 0, 0.4);
+				align-items: center;
+				justify-content: center;
+				z-index: 9000;
+			}
+			.ADD_DIALOG.open{
+				display: flex;
+			}
+			.ADD_DIALOG_BOX{
+				width: 400px;
+				max-width: 90vw;
+				display: flex;
+				flex-direction: column;
+				gap: 8px;
+			}
+			.ADD_DIALOG_BUTTONS{
+				display: flex;
+				gap: 8px;
+			}
+			.ADD_DIALOG_BUTTONS BUTTON{
+				flex: 1;
+			}
+
+			.NOW_PLAYING{
+				font-weight: bold;
+
+				margin: 8px 0;
+			}
+
+			.LIVE_BADGE{
+				background: #E60012;
+				color: white;
+				border-radius: 4px;
+				padding: 0 6px;
+				font-size: 12px;
+				font-weight: bold;
+				white-space: nowrap;
+			}
+
+			.SEEK_ROW{
+				display: flex;
+				align-items: center;
+				gap: 8px;
+			}
+			.SEEK_ROW INPUT{
+				flex: 1;
+			}
+
+			.CONTROLS{
+				margin: 8px 0;
+			}
+
 			.QUEUE_ITEM {
 				display: flex;
 				align-items: center;
 				gap: 8px;
 				margin: 4px 0;
+				padding: 4px;
+
+				border-bottom: solid 1px var(--border-color);
+				border-radius: 5px;
 			}
 			.QUEUE_ITEM IMG {
 				width: 160px;
@@ -15,7 +92,7 @@
 				object-fit: cover;
 			}
 			.QUEUE_ITEM.playing {
-				background: rgba(48, 144, 255, 0.25);
+				background: rgba(168, 237, 234, 0.35);
 			}
 			.QUEUE_ITEM[draggable="true"] {
 				cursor: grab;
@@ -24,35 +101,107 @@
 				opacity: 0.4;
 			}
 			.QUEUE_ITEM.drop_before {
-				box-shadow: 0 -3px 0 rgba(48, 144, 255, 1);
+				box-shadow: 0 -3px 0 var(--link-color);
 			}
 			.QUEUE_ITEM.drop_after {
-				box-shadow: 0 3px 0 rgba(48, 144, 255, 1);
+				box-shadow: 0 3px 0 var(--link-color);
+			}
+
+			/*スマホ向け:タップしやすい大きさと、縦積みレイアウトにする*/
+			@media (max-width: 640px) {
+				.MAIN{
+					padding: 5px;
+				}
+				.PLATE{
+					margin: 0.5em 0;
+				}
+
+				BUTTON{
+					min-height: 44px;
+				}
+				INPUT, SELECT{
+					font-size: 16px;
+				}
+
+				.CONTROLS{
+					display: flex;
+					flex-wrap: wrap;
+					gap: 8px;
+				}
+				.CONTROLS BUTTON{
+					flex: 1 1 28%;
+				}
+
+				.SEEK_ROW{
+					flex-wrap: wrap;
+				}
+
+				.QUEUE_ITEM{
+					flex-direction: column;
+					align-items: stretch;
+				}
+				.QUEUE_ITEM IMG{
+					width: 100%;
+					height: auto;
+					aspect-ratio: 16 / 9;
+				}
+				.QUEUE_ITEM > DIV:last-child{
+					display: flex;
+					gap: 8px;
+				}
+				.QUEUE_ITEM > DIV:last-child BUTTON{
+					flex: 1;
+				}
 			}
 		</STYLE>
 	</HEAD>
 	<BODY>
-		<H1>Watch Together</H1>
-		<INPUT TYPE="text" ID="URL"><BUTTON onclick="add_queue()">キューに追加</BUTTON>
-		<DIV>
-			<DIV ID="NOW_PLAYING"></DIV>
-			<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000" STYLE="width: 80%">
-			<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
+		<H1 CLASS="TITLE">Watch Together</H1>
+		<DIV CLASS="MAIN">
+			<DIV CLASS="PLATE">
+				<DIV>
+					<BUTTON onclick="open_add_dialog()">URLを追加</BUTTON>
+				</DIV>
+				<DIV CLASS="NOW_PLAYING"><SPAN ID="NOW_PLAYING"></SPAN> <SPAN ID="NOW_LIVE" CLASS="LIVE_BADGE" STYLE="display: none">LIVE</SPAN></DIV>
+				<DIV CLASS="SEEK_ROW">
+					<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000">
+					<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
+				</DIV>
+				<DIV CLASS="CONTROLS">
+					<BUTTON onclick="control('prev')">前へ</BUTTON>
+					<BUTTON onclick="control('rewind')">巻き戻し</BUTTON>
+					<BUTTON onclick="control('play')">再生</BUTTON>
+					<BUTTON onclick="control('pause')">一時停止</BUTTON>
+					<BUTTON onclick="control('fast_forward')">早送り</BUTTON>
+					<BUTTON onclick="control('next')">次へ</BUTTON>
+					<BUTTON onclick="control('stop')">停止</BUTTON>
+				</DIV>
+				<DIV>
+					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
+				</DIV>
+			</DIV>
+			<DIV CLASS="PLATE">
+				<DIV>
+					<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
+				</DIV>
+				<DIV ID="QUEUE_LIST"></DIV>
+			</DIV>
 		</DIV>
-		<DIV>
-			<BUTTON onclick="control('prev')">前へ</BUTTON>
-			<BUTTON onclick="control('rewind')">巻き戻し</BUTTON>
-			<BUTTON onclick="control('play')">再生</BUTTON>
-			<BUTTON onclick="control('pause')">一時停止</BUTTON>
-			<BUTTON onclick="control('fast_forward')">早送り</BUTTON>
-			<BUTTON onclick="control('next')">次へ</BUTTON>
-			<BUTTON onclick="control('stop')">停止</BUTTON>
+		<DIV CLASS="ADD_DIALOG" ID="ADD_DIALOG">
+			<DIV CLASS="PLATE ADD_DIALOG_BOX">
+				<INPUT TYPE="text" ID="URL" PLACEHOLDER="URL">
+				<DIV CLASS="ADD_DIALOG_BUTTONS">
+					<BUTTON onclick="add_queue()">キューに追加</BUTTON>
+					<BUTTON onclick="dlna()">DLNA</BUTTON>
+				</DIV>
+			</DIV>
 		</DIV>
-		<DIV>
-			字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
-		</DIV>
-		<DIV ID="QUEUE_LIST"></DIV>
 	</BODY>
+	<SCRIPT TYPE="module">
+		import { alertDialog, confirmDialog } from "/webdialog.js";
+		window.alert_dialog = alertDialog;
+		window.confirm_dialog = confirmDialog;
+	</SCRIPT>
 	<SCRIPT>
 		const seek_bar = document.getElementById("SEEK");
 		let seeking = false;
@@ -86,7 +235,14 @@
 				let text_div = document.createElement("DIV");
 
 				let title_div = document.createElement("DIV");
-				title_div.textContent = item.CONTENTS_TITLE;
+				if (item.LIVE) {
+					let live_badge = document.createElement("SPAN");
+					live_badge.className = "LIVE_BADGE";
+					live_badge.textContent = "LIVE";
+					title_div.append(live_badge);
+					title_div.append(document.createTextNode(" "));
+				}
+				title_div.append(document.createTextNode(item.CONTENTS_TITLE));
 				text_div.append(title_div);
 
 				let author_div = document.createElement("DIV");
@@ -119,7 +275,7 @@
 				let delete_button = document.createElement("BUTTON");
 				delete_button.textContent = "削除";
 				delete_button.onclick = function() {
-					queue_action(item.ID, "delete");
+					confirm_delete(item.ID);
 				};
 				button_div.append(delete_button);
 
@@ -220,6 +376,7 @@
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
 			document.getElementById("NOW_PLAYING").textContent = data.playing ? data.title : "";
+			document.getElementById("NOW_LIVE").style.display = data.live ? "" : "none";
 			const new_playing_index = data.playing ? data.index : -1;
 			if (new_playing_index != playing_index) {
 				playing_index = new_playing_index;
@@ -249,6 +406,30 @@
 			await fetch("/api/queue/" + id + "/" + action, {
 				method: "POST"
 			});
+		}
+
+		//全消去は誤タップ防止にWebDialogで確認する(読み込めていない場合はそのまま消去する)
+		async function confirm_clear_queue() {
+			if (typeof window.confirm_dialog == "function") {
+				const ok = await window.confirm_dialog("キューを全て消去しますか？");
+				if (ok == false) {
+					return;
+				}
+			}
+			await fetch("/api/queue/clear", {
+				method: "POST"
+			});
+		}
+
+		//削除は誤タップ防止にWebDialogで確認する(読み込めていない場合はそのまま削除する)
+		async function confirm_delete(id) {
+			if (typeof window.confirm_dialog == "function") {
+				const ok = await window.confirm_dialog("この動画をキューから削除しますか？");
+				if (ok == false) {
+					return;
+				}
+			}
+			queue_action(id, "delete");
 		}
 
 		//字幕セレクタをSSEの内容に合わせる
@@ -318,7 +499,63 @@
 						"URL": url
 					}
 				)
-			})
+			});
+
+			//URLでないもの等、受け付けられなかったら知らせる(ダイアログは開いたままにする)
+			let result = null;
+			try {
+				result = await ajax.json();
+			} catch (e) {
+			}
+			if (result == null || result.STATUS == false) {
+				if (typeof window.alert_dialog == "function") {
+					await window.alert_dialog("追加できませんでした。URLを確認してください。");
+				}
+				return;
+			}
+
+			//追加できたら入力を消してダイアログを閉じる
+			document.getElementById("URL").value = "";
+			close_add_dialog();
 		}
+
+		//追加ダイアログを開く
+		function open_add_dialog() {
+			document.getElementById("ADD_DIALOG").classList.add("open");
+			document.getElementById("URL").focus();
+		}
+
+		//追加ダイアログを閉じる
+		function close_add_dialog() {
+			document.getElementById("ADD_DIALOG").classList.remove("open");
+		}
+
+		//DLNAはまだ未実装
+		async function dlna() {
+			if (typeof window.alert_dialog == "function") {
+				await window.alert_dialog("DLNAはまだ未実装です");
+			}
+		}
+
+		//ダイアログの外側をクリックしたら閉じる
+		document.getElementById("ADD_DIALOG").addEventListener("click", function(event) {
+			if (event.target == this) {
+				close_add_dialog();
+			}
+		});
+
+		//Escで閉じる
+		document.addEventListener("keydown", function(event) {
+			if (event.key == "Escape") {
+				close_add_dialog();
+			}
+		});
+
+		//URL欄でEnterを押したら追加する
+		document.getElementById("URL").addEventListener("keydown", function(event) {
+			if (event.key == "Enter") {
+				add_queue();
+			}
+		});
 	</SCRIPT>
 </HTML>

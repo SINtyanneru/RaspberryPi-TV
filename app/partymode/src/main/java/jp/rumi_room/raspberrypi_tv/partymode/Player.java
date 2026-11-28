@@ -4,6 +4,11 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.YtDlp;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayerRequest;
 
@@ -57,6 +63,34 @@ public class Player {
 		return paused.get();
 	}
 
+	//映像フレームバッファを黒で塗りつぶす(何も再生していない時に、最後のフレームが残らないように)
+	private static void fill_video_black() {
+		if (Main.vide_fb == null) {
+			return;
+		}
+		try {
+			//不透明な黒1行分を作り、画面の高さぶん繰り返し送る
+			ByteBuffer row = ByteBuffer.allocateDirect(Main.screen_width * 4);
+			row.order(ByteOrder.nativeOrder());
+			IntBuffer row_int = row.asIntBuffer();
+			for (int x = 0; x < Main.screen_width; x++) {
+				row_int.put(0xFF000000);
+			}
+			SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(Main.vide_fb));
+			try {
+				for (int y = 0; y < Main.screen_height; y++) {
+					row.position(0);
+					while (row.hasRemaining()) {
+						channel.write(row);
+					}
+				}
+			} finally {
+				channel.close();
+			}
+		} catch (Exception ex) {
+		}
+	}
+
 	//再生中のffmpegを終了させる(SIGKILLなので、止まっているプロセスでも即座に落ちる)
 	//出力先はソケットとPulseAudioで、終了処理で書くべきトレーラ等が無いためKILLで問題ない
 	private static void kill_playing() {
@@ -67,8 +101,25 @@ public class Player {
 		process.destroyForcibly();
 	}
 
+	//再生中がライブかどうか
+	private static boolean is_playing_live() {
+		UUID id = playing_id.get();
+		if (id == null) {
+			return false;
+		}
+		Optional<PlayItem> item = Core.get_playitem_from_id(id);
+		if (item.isEmpty()) {
+			return false;
+		}
+		return item.get().get_live();
+	}
+
 	//指定位置へシークする(スキャンは解除される)
 	public static void seek(long position_ms) {
+		//ライブはシークできない
+		if (is_playing_live()) {
+			return;
+		}
 		scan_rate.set(0);
 		seek_internal(position_ms);
 	}
@@ -90,6 +141,10 @@ public class Player {
 		if (playing_id.get() == null) {
 			return;
 		}
+		//ライブはスキャンできない
+		if (is_playing_live()) {
+			return;
+		}
 		int rate = scan_rate.get();
 		if (rate == 2) {
 			scan_rate.set(4);
@@ -103,6 +158,10 @@ public class Player {
 	//巻き戻しスキャン(押すたびにx2→x4→x8→x2と切り替わる。再生ボタンで通常再生に戻る)
 	public static void rewind() {
 		if (playing_id.get() == null) {
+			return;
+		}
+		//ライブはスキャンできない
+		if (is_playing_live()) {
 			return;
 		}
 		int rate = scan_rate.get();
@@ -228,6 +287,9 @@ public class Player {
 		if (item.isEmpty()) return;
 		PlayItem pi = item.get();
 
+		//ライブは字幕を扱わない
+		if (pi.get_live()) return;
+
 		try {
 			Path srt_path = pi.get_file_path().getParent().resolve("subtitle-" + index + ".srt");
 			if (Files.exists(srt_path) == false) {
@@ -251,6 +313,11 @@ public class Player {
 		subtitle_list.set(new ArrayList<>());
 		subtitle_selected.set(-1);
 		Subtitle.clear_cue();
+		//ライブは字幕を扱わない
+		if (pi.get_live()) {
+			notify_position();
+			return;
+		}
 		try {
 			Process process = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "s", "-show_streams", "-of", "json", pi.get_file_path().toString()).start();
 			String json = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
@@ -292,6 +359,10 @@ public class Player {
 
 	//ファイルの長さを取得する(取得できなければ0)
 	private static long probe_duration_ms(PlayItem pi) {
+		//ライブは長さが無い
+		if (pi.get_live()) {
+			return 0;
+		}
 		try {
 			Process process = new ProcessBuilder("ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", pi.get_file_path().toString()).start();
 			BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
@@ -306,6 +377,9 @@ public class Player {
 	}
 
 	public static void main() {
+		//起動直後はまだ何も再生していないので、映像は黒にしておく
+		fill_video_black();
+
 		//スキャン(早送り・巻き戻し)の駆動スレッド。1秒ごとにシークを繰り返して高速に移動する
 		//間隔の間も通常再生で進むぶんを差し引いて、実効が倍率どおりになるようにする
 		new Thread(new Runnable() {
@@ -376,14 +450,39 @@ public class Player {
 				}
 				PlayItem pi = item.get();
 
+				//ライブの順番が来た時に、まだ配信中か確認する(終わっていたら通常の動画としてダウンロードし直す)
+				if (pi.get_live()) {
+					boolean still_live = true;
+					try {
+						still_live = YtDlp.is_live(YtDlp.get_info(pi.get_url()));
+					} catch (Exception ex) {
+						//確認できなければライブとして再生を試みる
+					}
+					if (still_live == false) {
+						Core.requeue_download(pi);
+						continue;
+					}
+				}
+
 				//まだダウンロードが終わっていなければ、完了時に待ちキューへ入り直すので待つ
 				if (pi.get_downloaded() == false) {
 					continue;
 				}
 
+				//ライブは再生開始時にストリームURLを引く(引けなければ例外で次のアイテムへ)
+				List<String> stream_url_list = new ArrayList<>();
+				if (pi.get_live()) {
+					stream_url_list = YtDlp.get_stream_url_list(pi.get_url());
+				}
+
+				String play_source = pi.get_file_path().toString();
+				if (pi.get_live()) {
+					play_source = pi.get_url().toString();
+				}
+				final String log_source = play_source;
 				Main.send_message(new HashMap<>(){{
 					put("TYPE", "LOG");
-					put("TEXT", "ffmpeg起動: " + pi.get_file_path());
+					put("TEXT", "ffmpeg起動: " + log_source);
 				}});
 
 				//再生状態を公開する(SSEで配信するため)
@@ -406,9 +505,17 @@ public class Player {
 						command.add("-ss");
 						command.add(String.valueOf(start_offset_ms / 1000.0));
 					}
-					command.add("-re");
-					command.add("-i");
-					command.add(pi.get_file_path().toString());
+					if (pi.get_live()) {
+						//ライブはストリームURLを直接読む(入力自体がリアルタイムなので-reは付けない)
+						for (String input_url : stream_url_list) {
+							command.add("-i");
+							command.add(input_url);
+						}
+					} else {
+						command.add("-re");
+						command.add("-i");
+						command.add(pi.get_file_path().toString());
+					}
 					//映像
 					command.add("-map");
 					command.add("0:v:0");
@@ -423,8 +530,13 @@ public class Player {
 					command.add("bgra");
 					command.add("unix://" + Main.vide_fb);
 					//音声(PipeWireのPulse互換へ。音量均一化はダウンロード時に済ませてある)
+					//ライブで映像と音声が別URLの時は、音声は2番目の入力から取る
 					command.add("-map");
-					command.add("0:a:0");
+					if (pi.get_live() && stream_url_list.size() >= 2) {
+						command.add("1:a:0");
+					} else {
+						command.add("0:a:0");
+					}
 					command.add("-f");
 					command.add("pulse");
 					command.add("partymode");
@@ -494,6 +606,8 @@ public class Player {
 				play_position_ms.set(0);
 				play_duration_ms.set(0);
 				notify_position();
+				//再生が終わったら映像を黒に戻す(次の再生が始まれば、そのフレームで上書きされる)
+				fill_video_black();
 				final int final_exit_code = exit_code;
 				Main.send_message(new HashMap<>(){{
 					put("TYPE", "LOG");
@@ -521,5 +635,10 @@ public class Player {
 	//待ちキューから取り除く(キューから削除された時など)
 	public static void remove_wait_queue(UUID id) {
 		play_wait_queue.remove(id);
+	}
+
+	//待ちキューを全部消す(キュー全消去用)
+	public static void clear_wait_queue() {
+		play_wait_queue.clear();
 	}
 }
