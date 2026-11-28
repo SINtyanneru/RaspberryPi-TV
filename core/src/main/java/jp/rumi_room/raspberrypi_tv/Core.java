@@ -136,7 +136,12 @@ public class Core {
 		//トップメニュー初期化
 		topmenu_category.add(new TopMenuCategory("SETTING", "設定", new ArrayList<>(){{
 			add(new TopMenuItem("WHAT", "これについて", Optional.empty()));
-			add(new TopMenuItem("UPDATE", "アップデート", Optional.empty()));
+			add(new TopMenuItem("UPDATE", "アップデート", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					exit_to_console();
+				}
+			})));
 			add(new TopMenuItem("OPEN_SHELL", "シェルを開く", Optional.empty()));
 		}}));
 		topmenu_category.add(new TopMenuCategory("APP", "アプリ", new ArrayList<>()));
@@ -184,6 +189,19 @@ public class Core {
 			}
 		}
 		show_topmenu();
+	}
+
+	//アップデート用:Display等を全部閉じて、素のコンソールへ出る
+	public static void exit_to_console() {
+		try {
+			Main.display.close();
+		} catch (Exception e) {
+		}
+		try {
+			Main.hdmi_cec.close();
+		} catch (Exception e) {
+		}
+		System.exit(0);
 	}
 
 	private static int value_clamp(int min, int value) {

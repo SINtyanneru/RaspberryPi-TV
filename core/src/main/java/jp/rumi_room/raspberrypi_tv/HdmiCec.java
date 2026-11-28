@@ -140,6 +140,19 @@ public class HdmiCec {
 		}
 	}
 
+	//プロセスを終了する。
+	public void close() {
+		if (this.process == null) {
+			return;
+		}
+		try {
+			this.out.close();
+		} catch (IOException e) {
+		}
+		this.process.destroy();
+		this.process = null;
+	}
+
 	//イベント受信時のフックを登録する。
 	//イベントが届くたびに受信スレッドから呼ばれるので、重い処理は入れないこと。
 	//イベントの内容は get_event() / get_event_key() / get_event_power_status() で読む。
