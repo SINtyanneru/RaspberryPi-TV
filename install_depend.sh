@@ -26,7 +26,12 @@ sudo apt-get install -y \
 #音声出力はffmpegのpulse出力を使うため、PulseAudio互換サーバーが要る。
 
 #UDEV Gothic（テキスト描画用フォント。aptには無いのでGitHubから入れる）
-FONT_DIR="$HOME/.local/share/fonts"
+#実機用にrootで実行した場合は/var/raspberrypi-tv配下へ、開発用に一般ユーザーで実行した場合はホームへ入れる
+if [ "$(id -u)" = "0" ]; then
+	FONT_DIR="/var/raspberrypi-tv/.local/share/fonts"
+else
+	FONT_DIR="$HOME/.local/share/fonts"
+fi
 if [ ! -f "$FONT_DIR/UDEVGothic-Regular.ttf" ]; then
 	TMP_DIR=$(mktemp -d)
 	curl -L -o "$TMP_DIR/udev.zip" https://github.com/yuru7/udev-gothic/releases/download/v2.2.0/UDEVGothic_v2.2.0.zip

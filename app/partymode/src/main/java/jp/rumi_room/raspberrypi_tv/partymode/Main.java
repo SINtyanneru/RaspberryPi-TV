@@ -21,10 +21,18 @@ public class Main {
 	public static int indicate_width = 0;
 	public static int indicate_height = 0;
 
+	public static Path base_dir;
 	public  static Path cache_dir;
 
 	public static void main(String[] args) throws IOException, InterruptedException{
-		cache_dir = Path.of(System.getProperty("user.home"), "rtv-cache");
+		//基準ディレクトリはコアから環境変数RTV_BASE_DIRで渡される。単体起動時はホームを使う。
+		String base_dir_env = System.getenv("RTV_BASE_DIR");
+		if (base_dir_env != null) {
+			base_dir = Path.of(base_dir_env);
+		} else {
+			base_dir = Path.of(System.getProperty("user.home"));
+		}
+		cache_dir = base_dir.resolve("rtv-cache");
 		Files.createDirectories(cache_dir);
 
 		try {

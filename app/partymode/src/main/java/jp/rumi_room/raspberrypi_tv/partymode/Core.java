@@ -31,7 +31,7 @@ public class Core {
 
 	public static void main() throws InterruptedException {
 		try {
-			font = Font.createFont(Font.TRUETYPE_FONT, new File(System.getProperty("user.home"), ".local/share/fonts/UDEVGothic-Regular.ttf"));
+			font = Font.createFont(Font.TRUETYPE_FONT, new File(Main.base_dir.toFile(), ".local/share/fonts/UDEVGothic-Regular.ttf"));
 		} catch (Exception e) {
 			System.exit(1);
 		}

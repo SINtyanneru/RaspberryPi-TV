@@ -33,6 +33,9 @@ public class Main {
 	public static RumiJavaLogger logger;
 	public static HdmiCec hdmi_cec;
 	public static Display display;
+	//データの置き場所の基準。実機では/var/raspberrypi-tv、--devではホーム。
+	//子アプリへは環境変数RTV_BASE_DIRで渡す。
+	public static Path base_dir;
 
 	public static void main(String[] args) throws Exception {
 		for (String arg : args) {
@@ -53,7 +56,11 @@ public class Main {
 				System.out.println("rootで実行してください。");
 				System.exit(1);
 			}
+
+			base_dir = Path.of("/var/raspberrypi-tv");
+			Files.createDirectories(base_dir);
 		} else {
+			base_dir = Path.of(System.getProperty("user.home"));
 			DISPLAY_PATH = "./rtv-display";
 			HDMI_CEC_PATH = "./rtv-cec";
 		}
