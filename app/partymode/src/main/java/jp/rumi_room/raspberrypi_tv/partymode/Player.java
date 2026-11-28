@@ -4,6 +4,11 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.net.UnixDomainSocketAddress;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,6 +61,34 @@ public class Player {
 
 	public static boolean is_pause() {
 		return paused.get();
+	}
+
+	//映像フレームバッファを黒で塗りつぶす(何も再生していない時に、最後のフレームが残らないように)
+	private static void fill_video_black() {
+		if (Main.vide_fb == null) {
+			return;
+		}
+		try {
+			//不透明な黒1行分を作り、画面の高さぶん繰り返し送る
+			ByteBuffer row = ByteBuffer.allocateDirect(Main.screen_width * 4);
+			row.order(ByteOrder.nativeOrder());
+			IntBuffer row_int = row.asIntBuffer();
+			for (int x = 0; x < Main.screen_width; x++) {
+				row_int.put(0xFF000000);
+			}
+			SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(Main.vide_fb));
+			try {
+				for (int y = 0; y < Main.screen_height; y++) {
+					row.position(0);
+					while (row.hasRemaining()) {
+						channel.write(row);
+					}
+				}
+			} finally {
+				channel.close();
+			}
+		} catch (Exception ex) {
+		}
 	}
 
 	//再生中のffmpegを終了させる(SIGKILLなので、止まっているプロセスでも即座に落ちる)
@@ -344,6 +377,9 @@ public class Player {
 	}
 
 	public static void main() {
+		//起動直後はまだ何も再生していないので、映像は黒にしておく
+		fill_video_black();
+
 		//スキャン(早送り・巻き戻し)の駆動スレッド。1秒ごとにシークを繰り返して高速に移動する
 		//間隔の間も通常再生で進むぶんを差し引いて、実効が倍率どおりになるようにする
 		new Thread(new Runnable() {
@@ -570,6 +606,8 @@ public class Player {
 				play_position_ms.set(0);
 				play_duration_ms.set(0);
 				notify_position();
+				//再生が終わったら映像を黒に戻す(次の再生が始まれば、そのフレームで上書きされる)
+				fill_video_black();
 				final int final_exit_code = exit_code;
 				Main.send_message(new HashMap<>(){{
 					put("TYPE", "LOG");
