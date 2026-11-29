@@ -233,7 +233,7 @@ public class Core {
 		Indicate.get_g().fillRect(bar_x, overall_bar_y, bar_width * overall_percent / 100, bar_height);
 		int overall_text_y = overall_bar_y + (bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
 		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().drawString(step + "/" + step_count, text_x, overall_text_y);
+		Indicate.get_g().drawString(step_count + "\\" + step, text_x, overall_text_y);
 
 		//ステップ内バー
 		Indicate.get_g().setColor(Color.WHITE);
