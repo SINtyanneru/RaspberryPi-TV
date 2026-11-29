@@ -2,8 +2,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.UnixDomainSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -212,7 +210,7 @@ public class Player {
 		if (position_ms < 0) {
 			position_ms = 0;
 		}
-		seek_request_ms.set(position_ms);;
+		seek_request_ms.set(position_ms);
 		kill_playing();
 	}
 
@@ -262,7 +260,7 @@ public class Player {
 
 		try {
 			new ProcessBuilder("kill", "-STOP", String.valueOf(process.pid())).start().waitFor();
-			paused.set(true);;
+			paused.set(true);
 			notify_position();
 		} catch (Exception ex) {
 		}
@@ -654,10 +652,9 @@ public class Player {
 					play_source = pi.get_url().toString();
 				}
 				final String log_source = play_source;
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "ffmpeg起動: " + log_source);
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "ffmpeg起動: " + log_source));
 
 				//再生が始まるのでテストパターンとテストトーンを止める
 				stop_pattern();
@@ -665,9 +662,9 @@ public class Player {
 
 				//再生状態を公開する(SSEで配信するため)
 				scan_rate.set(0);
-				playing_id.set(pi.get_id());;
-				play_position_ms.set(0);;
-				play_duration_ms.set(probe_duration_ms(pi));;
+				playing_id.set(pi.get_id());
+				play_position_ms.set(0);
+				play_duration_ms.set(probe_duration_ms(pi));
 				notify_position();
 				load_subtitles(pi);
 
@@ -745,7 +742,7 @@ public class Player {
 						if (line.startsWith("out_time_ms=")) {
 							try {
 								//out_time_msは名前に反してマイクロ秒。シーク時は開始位置からの相対値になる
-								play_position_ms.set(start_offset_ms + Long.parseLong(line.substring("out_time_ms=".length()).trim()) / 1000);;
+								play_position_ms.set(start_offset_ms + Long.parseLong(line.substring("out_time_ms=".length()).trim()) / 1000);
 							} catch (Exception ex) {
 							}
 							if (Math.abs(play_position_ms.get() - last_notify_ms) >= 250) {
@@ -786,10 +783,9 @@ public class Player {
 						//失敗した位置から再開する(頭から再生し直すと、再生終了間際の
 						//異常終了で動画全体がリピート再生されたように見えるため)
 						start_offset_ms = play_position_ms.get();
-						Main.send_message(new HashMap<>(){{
-							put("TYPE", "LOG");
-							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
-						}});
+						Main.send_message(Main.message_map(
+							"TYPE", "LOG",
+							"TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます"));
 						continue;
 					}
 					//自然に終わった(キュー上で次があり、ダウンロード済みなら続けて再生する)
@@ -811,18 +807,14 @@ public class Player {
 				//再生が終わったらテストパターンに戻す(次の再生が始まれば、そのフレームで上書きされる)
 				start_pattern();
 				final int final_exit_code = exit_code;
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "ffmpeg exit code: " + final_exit_code);
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "ffmpeg exit code: " + final_exit_code));
 			} catch (Exception ex) {
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
 				try {
-					Main.send_message(new HashMap<>(){{
-						put("TYPE", "LOG");
-						put("TEXT", string_writer.toString());
-					}});
+					Main.send_message(Main.message_map(
+						"TYPE", "LOG",
+						"TEXT", Main.stack_trace_string(ex)));
 				} catch (Exception ignored) {
 				}
 				continue;

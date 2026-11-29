@@ -44,7 +44,7 @@ public class HTTPServer {
 		try {
 			ws_queue.put(webpage_packet(port));
 		} catch (Exception ex) {
-			ex.printStackTrace();
+			Main.logger.print_exception(ex);
 		}
 	}
 

@@ -2,8 +2,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.InetAddress;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -104,14 +102,10 @@ public class HTTPServer {
 			start_server();
 		} catch (Exception ex) {
 			//起動失敗してもawaitで永久に止まらないようにする(ウェブページだけ死んで、本体は動く)
-			ex.printStackTrace();
 			try {
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "HTTPServer起動失敗: " + string_writer.toString());
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "HTTPServer起動失敗: " + Main.stack_trace_string(ex)));
 			} catch (Exception ignored) {
 			}
 		} finally {
@@ -150,9 +144,7 @@ public class HTTPServer {
 					Map<String, Object> error_result = new HashMap<>();
 					error_result.put("STATUS", false);
 
-					StringWriter string_writer = new StringWriter();
-					ex.printStackTrace(new PrintWriter(string_writer));
-					error_result.put("EX", string_writer.toString());
+					error_result.put("EX", Main.stack_trace_string(ex));
 
 					ctx.status(500);
 					ctx.result(OM.writeValueAsString(error_result));
@@ -340,9 +332,7 @@ public class HTTPServer {
 					Map<String, Object> error_result = new HashMap<>();
 					error_result.put("STATUS", false);
 
-					StringWriter string_writer = new StringWriter();
-					ex.printStackTrace(new PrintWriter(string_writer));
-					error_result.put("EX", string_writer.toString());
+					error_result.put("EX", Main.stack_trace_string(ex));
 
 					ctx.status(500);
 					ctx.result(OM.writeValueAsString(error_result));

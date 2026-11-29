@@ -3,8 +3,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.*;
 import java.nio.file.*;
 import java.time.LocalDateTime;
@@ -146,9 +144,7 @@ public class Core {
 				indicate_clear_until = System.currentTimeMillis() + 500;
 			} catch (Exception ex) {
 				download_current_id = null;
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
-				send_log(string_writer.toString());
+				send_log(Main.stack_trace_string(ex));
 				show_indicate_error("エラー: " + pi.get_title());
 				pi.set_error(true);
 				HTTPServer.broadcast_playqueue();
@@ -187,10 +183,9 @@ public class Core {
 	//親へLOGを送る(失敗しても本処理は止めない)
 	private static void send_log(String text) {
 		try {
-			Main.send_message(new HashMap<>(){{
-				put("TYPE", "LOG");
-				put("TEXT", text);
-			}});
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", text));
 		} catch (Exception ignored) {
 		}
 	}
