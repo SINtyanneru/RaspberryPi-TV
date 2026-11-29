@@ -350,6 +350,8 @@ int framebuffer_setup(struct server *server, struct display_object *object) {
 //同士の間に他のオブジェクトが挟まる場合は、順序が逆転してしまうので
 //プレーンを手放してソフトウェア描画に落とす。
 void refresh_framebuffer_layers(struct server *server) {
+	//プレーンや分割描画の構成が変わり得るので、次回は全面描画にする
+	server->force_full_render = 1;
 	if (server->backend == NULL) {
 		return;
 	}

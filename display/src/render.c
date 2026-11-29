@@ -42,6 +42,10 @@ static void blend_pixel(struct server *server, int64_t x, int64_t y, uint8_t r, 
 	if (a == 0 || x < 0 || y < 0 || x >= backend->width || y >= backend->height) {
 		return;
 	}
+	//部分再描画中は、変更範囲の外は描かない
+	if (server->clip_valid && (x < server->clip_x0 || x >= server->clip_x1 || y < server->clip_y0 || y >= server->clip_y1)) {
+		return;
+	}
 	uint32_t *dst = &backend->pixels[y * backend->width + x];
 	if (a == 0xFF) {
 		*dst = 0xFF000000 | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
@@ -86,6 +90,23 @@ static void draw_rect(struct server *server, struct display_object *object) {
 	}
 	if (y1 > height) {
 		y1 = height;
+	}
+	if (server->clip_valid) {
+		if (x0 < server->clip_x0) {
+			x0 = server->clip_x0;
+		}
+		if (y0 < server->clip_y0) {
+			y0 = server->clip_y0;
+		}
+		if (x1 > server->clip_x1) {
+			x1 = server->clip_x1;
+		}
+		if (y1 > server->clip_y1) {
+			y1 = server->clip_y1;
+		}
+		if (x0 >= x1 || y0 >= y1) {
+			return;
+		}
 	}
 	for (int64_t y = y0; y < y1; y++) {
 		for (int64_t x = x0; x < x1; x++) {
@@ -219,6 +240,14 @@ static void draw_circle(struct server *server, struct display_object *object) {
 	if (y_to > backend->height - 1) {
 		y_to = backend->height - 1;
 	}
+	if (server->clip_valid) {
+		if (y_from < server->clip_y0) {
+			y_from = server->clip_y0;
+		}
+		if (y_to > server->clip_y1 - 1) {
+			y_to = server->clip_y1 - 1;
+		}
+	}
 	for (int64_t y = y_from; y <= y_to; y++) {
 		int64_t dy = y - cy;
 		uint64_t dx = isqrt_u64((uint64_t)(radius * radius - dy * dy));
@@ -229,6 +258,14 @@ static void draw_circle(struct server *server, struct display_object *object) {
 		int64_t x_to = cx + (int64_t)dx;
 		if (x_to > backend->width - 1) {
 			x_to = backend->width - 1;
+		}
+		if (server->clip_valid) {
+			if (x_from < server->clip_x0) {
+				x_from = server->clip_x0;
+			}
+			if (x_to > server->clip_x1 - 1) {
+				x_to = server->clip_x1 - 1;
+			}
 		}
 		for (int64_t x = x_from; x <= x_to; x++) {
 			blend_pixel(server, x, y, object->r, object->g, object->b, object->a);
@@ -496,8 +533,26 @@ static void draw_text(struct server *server, struct display_object *object) {
 	//キャッシュを貼る（キャッシュの上端はオブジェクトのy、左端はx+dx）
 	int64_t base_x = sat_coord(object->x) + object->text_cache_dx;
 	int64_t base_y = sat_coord(object->y);
-	for (int row = 0; row < object->text_cache_height; row++) {
-		for (int col = 0; col < object->text_cache_width; col++) {
+	int row_from = 0;
+	int row_to = object->text_cache_height;
+	int col_from = 0;
+	int col_to = object->text_cache_width;
+	if (server->clip_valid) {
+		if (server->clip_y0 - base_y > row_from) {
+			row_from = (int)(server->clip_y0 - base_y);
+		}
+		if (server->clip_y1 - base_y < row_to) {
+			row_to = (int)(server->clip_y1 - base_y);
+		}
+		if (server->clip_x0 - base_x > col_from) {
+			col_from = (int)(server->clip_x0 - base_x);
+		}
+		if (server->clip_x1 - base_x < col_to) {
+			col_to = (int)(server->clip_x1 - base_x);
+		}
+	}
+	for (int row = row_from; row < row_to; row++) {
+		for (int col = col_from; col < col_to; col++) {
 			uint8_t coverage = object->text_cache[row * object->text_cache_width + col];
 			if (coverage == 0) {
 				continue;
@@ -506,6 +561,28 @@ static void draw_text(struct server *server, struct display_object *object) {
 			blend_pixel(server, base_x + col, base_y + row, object->r, object->g, object->b, alpha);
 		}
 	}
+}
+
+//部分再描画の範囲計算のために、テキストのキャッシュを先に用意する。
+//キャッシュが作れない（その場描きに落ちる）場合は0を返し、呼び出し側は全面描画に倒す
+static int ensure_text_cache(struct server *server, struct display_object *object) {
+	if (object->text == NULL || object->size == 0) {
+		return 1;
+	}
+	if (!ensure_font(server)) {
+		return 1;	//フォントが無い環境ではテキスト自体が描かれない
+	}
+	uint64_t size = object->size;
+	if (size > 2048) {
+		size = 2048;
+	}
+	if (object->text_cache == NULL || object->text_cache_font_size != size) {
+		text_cache_clear(object);
+		if (build_text_cache(server, object, size) == 0) {
+			return 0;
+		}
+	}
+	return 1;
 }
 #else
 int ensure_font(struct server *server) {
@@ -517,6 +594,12 @@ static void draw_text(struct server *server, struct display_object *object) {
 	//FreeType無しでビルドした場合はテキストを描かない（作成時点でエラーにしている）
 	(void)server;
 	(void)object;
+}
+
+static int ensure_text_cache(struct server *server, struct display_object *object) {
+	(void)server;
+	(void)object;
+	return 1;
 }
 #endif
 
@@ -543,6 +626,23 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 	int64_t cy0 = y0 < 0 ? 0 : y0;
 	int64_t cx1 = x1 > width ? width : x1;
 	int64_t cy1 = y1 > height ? height : y1;
+	if (server->clip_valid) {
+		if (cx0 < server->clip_x0) {
+			cx0 = server->clip_x0;
+		}
+		if (cy0 < server->clip_y0) {
+			cy0 = server->clip_y0;
+		}
+		if (cx1 > server->clip_x1) {
+			cx1 = server->clip_x1;
+		}
+		if (cy1 > server->clip_y1) {
+			cy1 = server->clip_y1;
+		}
+		if (cx0 >= cx1 || cy0 >= cy1) {
+			return;
+		}
+	}
 	if (object->plane != NULL) {
 		//映像はハードウェアプレーン側にある。プライマリ側は透明にして透かすだけなので、行ごとに0で埋める
 		for (int64_t y = cy0; y < cy1; y++) {
@@ -681,8 +781,19 @@ static void render_top_canvas(struct server *server, struct display_object **ord
 	struct backend *backend = server->backend;
 	int width = backend->width;
 	int height = backend->height;
-	for (int i = 0; i < width * height; i++) {
-		server->top_shadow[i] = 0;
+	//部分再描画中は、変更範囲の行だけを消して描き直す
+	int64_t clear_x0 = 0;
+	int64_t clear_x1 = width;
+	int64_t clear_y0 = 0;
+	int64_t clear_y1 = height;
+	if (server->clip_valid) {
+		clear_x0 = server->clip_x0;
+		clear_x1 = server->clip_x1;
+		clear_y0 = server->clip_y0;
+		clear_y1 = server->clip_y1;
+	}
+	for (int64_t y = clear_y0; y < clear_y1; y++) {
+		memset(server->top_shadow + (size_t)y * width + clear_x0, 0, (size_t)(clear_x1 - clear_x0) * 4);
 	}
 	uint32_t *saved_pixels = backend->pixels;
 	backend->pixels = server->top_shadow;
@@ -702,12 +813,148 @@ static void render_top_canvas(struct server *server, struct display_object **ord
 	backend->pixels = saved_pixels;
 	//シャドウ（密なストライド）からプレーンバッファ（pitch付き）へコピーしてフリップ
 	uint8_t *dst = server->top_pixels[server->top_next];
-	for (int y = 0; y < height; y++) {
-		memcpy(dst + (size_t)y * server->top_stride, server->top_shadow + (size_t)y * width, (size_t)width * 4);
+	for (int64_t y = clear_y0; y < clear_y1; y++) {
+		memcpy(dst + (size_t)y * server->top_stride + (size_t)clear_x0 * 4, server->top_shadow + (size_t)y * width + clear_x0, (size_t)(clear_x1 - clear_x0) * 4);
 	}
 	if (backend_plane_flip(backend, server->top_canvas, dst) == 0) {
 		server->top_next ^= 1;
 	}
+}
+
+//--- 部分再描画 -------------------------------------------------------------
+
+//テキスト内容のハッシュ（変化検出用）
+static uint64_t text_hash(const char *text) {
+	if (text == NULL) {
+		return 0;
+	}
+	uint64_t hash = 1469598103934665603ULL;
+	for (const uint8_t *p = (const uint8_t *)text; *p != 0; p++) {
+		hash ^= *p;
+		hash *= 1099511628211ULL;
+	}
+	return hash;
+}
+
+//オブジェクトが画面上で占める範囲を返す（画面で切り取った後の座標。範囲が無ければx0>=x1）
+static void object_bbox(struct server *server, struct display_object *object, int64_t *x0, int64_t *y0, int64_t *x1, int64_t *y1) {
+	struct backend *backend = server->backend;
+	int64_t bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+	switch (object->type) {
+	case OBJECT_TYPE_RECT:
+	case OBJECT_TYPE_FRAMEBUFFER:
+		bx0 = sat_coord(object->x);
+		by0 = sat_coord(object->y);
+		bx1 = bx0 + sat_coord((int64_t)object->width);
+		by1 = by0 + sat_coord((int64_t)object->height);
+		break;
+	case OBJECT_TYPE_TRIANGLE: {
+		int64_t ax = sat_coord(object->x), ay = sat_coord(object->y);
+		int64_t bx = sat_coord(object->x2), by = sat_coord(object->y2);
+		int64_t cx = sat_coord(object->x3), cy = sat_coord(object->y3);
+		bx0 = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+		by0 = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+		bx1 = (ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx)) + 1;
+		by1 = (ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy)) + 1;
+		break;
+	}
+	case OBJECT_TYPE_LINE: {
+		int64_t ax = sat_coord(object->x), ay = sat_coord(object->y);
+		int64_t bx = sat_coord(object->x2), by = sat_coord(object->y2);
+		bx0 = (ax < bx ? ax : bx) - 1;
+		by0 = (ay < by ? ay : by) - 1;
+		bx1 = (ax > bx ? ax : bx) + 2;
+		by1 = (ay > by ? ay : by) + 2;
+		break;
+	}
+	case OBJECT_TYPE_CIRCLE: {
+		int64_t cx = sat_coord(object->x), cy = sat_coord(object->y);
+		int64_t radius = sat_coord(object->radius);
+		bx0 = cx - radius;
+		by0 = cy - radius;
+		bx1 = cx + radius + 1;
+		by1 = cy + radius + 1;
+		break;
+	}
+	case OBJECT_TYPE_TEXT:
+		if (object->text_cache != NULL) {
+			bx0 = sat_coord(object->x) + object->text_cache_dx;
+			by0 = sat_coord(object->y);
+			bx1 = bx0 + object->text_cache_width;
+			by1 = by0 + object->text_cache_height;
+		}
+		break;
+	default:
+		break;
+	}
+	if (bx0 < 0) {
+		bx0 = 0;
+	}
+	if (by0 < 0) {
+		by0 = 0;
+	}
+	if (bx1 > backend->width) {
+		bx1 = backend->width;
+	}
+	if (by1 > backend->height) {
+		by1 = backend->height;
+	}
+	if (bx1 < bx0) {
+		bx1 = bx0;
+	}
+	if (by1 < by0) {
+		by1 = by0;
+	}
+	*x0 = bx0;
+	*y0 = by0;
+	*x1 = bx1;
+	*y1 = by1;
+}
+
+//前回描画した時点から、オブジェクトの見た目が変わったかを返す
+static int object_changed(struct display_object *object) {
+	if (object->type != object->prev_type || object->z != object->prev_z ||
+		object->x != object->prev_x || object->y != object->prev_y ||
+		object->width != object->prev_width || object->height != object->prev_height ||
+		object->x2 != object->prev_x2 || object->y2 != object->prev_y2 ||
+		object->x3 != object->prev_x3 || object->y3 != object->prev_y3 ||
+		object->radius != object->prev_radius || object->size != object->prev_size ||
+		object->src_width != object->prev_src_width || object->src_height != object->prev_src_height ||
+		object->fb_alpha != object->prev_fb_alpha ||
+		object->r != object->prev_r || object->g != object->prev_g ||
+		object->b != object->prev_b || object->a != object->prev_a) {
+		return 1;
+	}
+	if (object->type == OBJECT_TYPE_TEXT && text_hash(object->text) != object->prev_text_hash) {
+		return 1;
+	}
+	return 0;
+}
+
+//現在の見た目を、次回の変化検出用に控える
+static void object_snapshot(struct server *server, struct display_object *object) {
+	object->prev_type = object->type;
+	object->prev_z = object->z;
+	object->prev_x = object->x;
+	object->prev_y = object->y;
+	object->prev_width = object->width;
+	object->prev_height = object->height;
+	object->prev_x2 = object->x2;
+	object->prev_y2 = object->y2;
+	object->prev_x3 = object->x3;
+	object->prev_y3 = object->y3;
+	object->prev_radius = object->radius;
+	object->prev_size = object->size;
+	object->prev_src_width = object->src_width;
+	object->prev_src_height = object->src_height;
+	object->prev_fb_alpha = object->fb_alpha;
+	object->prev_r = object->r;
+	object->prev_g = object->g;
+	object->prev_b = object->b;
+	object->prev_a = object->a;
+	object->prev_text_hash = text_hash(object->text);
+	object_bbox(server, object, &object->prev_bbox_x0, &object->prev_bbox_y0, &object->prev_bbox_x1, &object->prev_bbox_y1);
+	object->prev_valid = 1;
 }
 
 static void render(struct server *server) {
@@ -720,8 +967,123 @@ static void render(struct server *server) {
 	struct backend *backend = server->backend;
 	int width = backend->width;
 	int height = backend->height;
-	for (int i = 0; i < width * height; i++) {
-		backend->pixels[i] = BACKGROUND_COLOR;
+
+	//前回から変わった範囲（dirty）を集める。全面描画が必要な理由があるか、
+	//テキストのキャッシュを用意できない場合は全面に倒す
+	int full = server->force_full_render || server->prev_clip_valid == 0;
+	int64_t dirty_x0 = 0, dirty_y0 = 0, dirty_x1 = 0, dirty_y1 = 0;
+	int have_dirty = 0;
+	if (full == 0) {
+		struct display_object *object;
+		wl_list_for_each(object, &server->objects, link) {
+			int changed = object->prev_valid == 0 || object_changed(object);
+			if (changed && object->type == OBJECT_TYPE_TEXT) {
+				if (ensure_text_cache(server, object) == 0) {
+					full = 1;
+					break;
+				}
+			}
+			int include = changed;
+			if (include == 0 && object->type == OBJECT_TYPE_FRAMEBUFFER && object->plane == NULL && object->frame_dirty) {
+				include = 1;
+			}
+			if (include == 0) {
+				continue;
+			}
+			int64_t bx0, by0, bx1, by1;
+			if (object->prev_valid) {
+				bx0 = object->prev_bbox_x0;
+				by0 = object->prev_bbox_y0;
+				bx1 = object->prev_bbox_x1;
+				by1 = object->prev_bbox_y1;
+				if (bx0 < bx1 && by0 < by1) {
+					if (have_dirty == 0) {
+						dirty_x0 = bx0; dirty_y0 = by0; dirty_x1 = bx1; dirty_y1 = by1; have_dirty = 1;
+					} else {
+						if (bx0 < dirty_x0) dirty_x0 = bx0;
+						if (by0 < dirty_y0) dirty_y0 = by0;
+						if (bx1 > dirty_x1) dirty_x1 = bx1;
+						if (by1 > dirty_y1) dirty_y1 = by1;
+					}
+				}
+			}
+			object_bbox(server, object, &bx0, &by0, &bx1, &by1);
+			if (bx0 < bx1 && by0 < by1) {
+				if (have_dirty == 0) {
+					dirty_x0 = bx0; dirty_y0 = by0; dirty_x1 = bx1; dirty_y1 = by1; have_dirty = 1;
+				} else {
+					if (bx0 < dirty_x0) dirty_x0 = bx0;
+					if (by0 < dirty_y0) dirty_y0 = by0;
+					if (bx1 > dirty_x1) dirty_x1 = bx1;
+					if (by1 > dirty_y1) dirty_y1 = by1;
+				}
+			}
+		}
+		if (full == 0 && server->surface_dirty) {
+			struct surface *surface;
+			wl_list_for_each(surface, &server->surfaces, link) {
+				if (surface->buffer == NULL) {
+					continue;
+				}
+				struct wl_shm_buffer *shm = wl_shm_buffer_get(surface->buffer);
+				if (shm == NULL) {
+					continue;
+				}
+				int bw = wl_shm_buffer_get_width(shm);
+				int bh = wl_shm_buffer_get_height(shm);
+				int64_t bx0 = (width - bw) / 2;
+				int64_t by0 = (height - bh) / 2;
+				int64_t bx1 = bx0 + bw;
+				int64_t by1 = by0 + bh;
+				if (bx0 < 0) bx0 = 0;
+				if (by0 < 0) by0 = 0;
+				if (bx1 > width) bx1 = width;
+				if (by1 > height) by1 = height;
+				if (bx0 < bx1 && by0 < by1) {
+					if (have_dirty == 0) {
+						dirty_x0 = bx0; dirty_y0 = by0; dirty_x1 = bx1; dirty_y1 = by1; have_dirty = 1;
+					} else {
+						if (bx0 < dirty_x0) dirty_x0 = bx0;
+						if (by0 < dirty_y0) dirty_y0 = by0;
+						if (bx1 > dirty_x1) dirty_x1 = bx1;
+						if (by1 > dirty_y1) dirty_y1 = by1;
+					}
+				}
+			}
+		}
+	}
+
+	//今回描く範囲: 変更範囲と前回の変更範囲の和集合（ダブルバッファでは、
+	//書き込む側のバッファは前々回の状態のままなので、前回分の変更も描き直す）
+	int64_t clip_x0 = 0, clip_y0 = 0, clip_x1 = width, clip_y1 = height;
+	if (full == 0) {
+		if (have_dirty == 0) {
+			//何も変わっていない。描画自体を省く
+			server->force_full_render = 0;
+			server->surface_dirty = 0;
+			return;
+		}
+		clip_x0 = dirty_x0;
+		clip_y0 = dirty_y0;
+		clip_x1 = dirty_x1;
+		clip_y1 = dirty_y1;
+		if (server->prev_clip_valid) {
+			if (server->prev_clip_x0 < clip_x0) clip_x0 = server->prev_clip_x0;
+			if (server->prev_clip_y0 < clip_y0) clip_y0 = server->prev_clip_y0;
+			if (server->prev_clip_x1 > clip_x1) clip_x1 = server->prev_clip_x1;
+			if (server->prev_clip_y1 > clip_y1) clip_y1 = server->prev_clip_y1;
+		}
+	}
+	server->clip_x0 = clip_x0;
+	server->clip_y0 = clip_y0;
+	server->clip_x1 = clip_x1;
+	server->clip_y1 = clip_y1;
+	server->clip_valid = 1;
+
+	for (int64_t y = clip_y0; y < clip_y1; y++) {
+		for (int64_t x = clip_x0; x < clip_x1; x++) {
+			backend->pixels[y * width + x] = BACKGROUND_COLOR;
+		}
 	}
 	struct surface *surface;
 	wl_list_for_each(surface, &server->surfaces, link) {
@@ -740,13 +1102,29 @@ static void render(struct server *server) {
 		int dy = (height - bh) / 2;
 		wl_shm_buffer_begin_access(shm);
 		uint8_t *data = wl_shm_buffer_get_data(shm);
-		for (int y = 0; y < bh; y++) {
+		int y_from = 0;
+		int y_to = bh;
+		if (dy + y_from < clip_y0) {
+			y_from = (int)(clip_y0 - dy);
+		}
+		if (dy + y_to > clip_y1) {
+			y_to = (int)(clip_y1 - dy);
+		}
+		for (int y = y_from; y < y_to; y++) {
 			int fy = dy + y;
 			if (fy < 0 || fy >= height) {
 				continue;
 			}
 			uint32_t *src = (uint32_t *)(data + (size_t)y * stride);
-			for (int x = 0; x < bw; x++) {
+			int x_from = 0;
+			int x_to = bw;
+			if (dx + x_from < clip_x0) {
+				x_from = (int)(clip_x0 - dx);
+			}
+			if (dx + x_to > clip_x1) {
+				x_to = (int)(clip_x1 - dx);
+			}
+			for (int x = x_from; x < x_to; x++) {
 				int fx = dx + x;
 				if (fx < 0 || fx >= width) {
 					continue;
@@ -809,6 +1187,26 @@ static void render(struct server *server) {
 	}
 	if (order != NULL) {
 		free(order);
+	}
+
+	//次回のために、今回の変更範囲と各オブジェクトの見た目を控える
+	server->clip_valid = 0;
+	if (full) {
+		server->prev_clip_x0 = 0;
+		server->prev_clip_y0 = 0;
+		server->prev_clip_x1 = width;
+		server->prev_clip_y1 = height;
+	} else {
+		server->prev_clip_x0 = dirty_x0;
+		server->prev_clip_y0 = dirty_y0;
+		server->prev_clip_x1 = dirty_x1;
+		server->prev_clip_y1 = dirty_y1;
+	}
+	server->prev_clip_valid = 1;
+	server->force_full_render = 0;
+	server->surface_dirty = 0;
+	wl_list_for_each(object, &server->objects, link) {
+		object_snapshot(server, object);
 	}
 }
 

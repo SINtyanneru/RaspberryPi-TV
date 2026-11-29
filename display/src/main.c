@@ -36,6 +36,7 @@ static void surface_handle_commit(struct wl_client *client, struct wl_resource *
 		surface->pending_buffer = NULL;
 		surface->has_pending_buffer = 0;
 	}
+	surface->server->surface_dirty = 1;
 	schedule_render(surface->server);
 	send_frame_callbacks(surface);
 }
@@ -64,6 +65,7 @@ static const struct wl_surface_interface surface_impl = {
 
 static void surface_destructor(struct wl_resource *resource) {
 	struct surface *surface = wl_resource_get_user_data(resource);
+	surface->server->force_full_render = 1;
 	if (surface->buffer != NULL) {
 		wl_buffer_send_release(surface->buffer);
 	}

@@ -132,6 +132,32 @@ struct display_object {
 	uint8_t g;
 	uint8_t b;
 	uint8_t a;
+	//部分再描画用: 前回描画した時点の見た目の控え（変化検出と比較用）
+	int prev_valid;
+	uint8_t prev_type;
+	int64_t prev_z;
+	int64_t prev_x;
+	int64_t prev_y;
+	uint64_t prev_width;
+	uint64_t prev_height;
+	int64_t prev_x2;
+	int64_t prev_y2;
+	int64_t prev_x3;
+	int64_t prev_y3;
+	uint64_t prev_radius;
+	uint64_t prev_size;
+	uint64_t prev_src_width;
+	uint64_t prev_src_height;
+	int prev_fb_alpha;
+	uint8_t prev_r;
+	uint8_t prev_g;
+	uint8_t prev_b;
+	uint8_t prev_a;
+	uint64_t prev_text_hash;
+	int64_t prev_bbox_x0;
+	int64_t prev_bbox_y0;
+	int64_t prev_bbox_x1;
+	int64_t prev_bbox_y1;
 	struct wl_list link;
 };
 
@@ -154,6 +180,19 @@ struct server {
 	size_t in_length;
 	//再描画の予約（タイマー）。NULLでなければ予約済み
 	struct wl_event_source *render_timer_source;
+	//部分再描画用。前回描画以降に変わった範囲だけを描き直すための状態
+	int force_full_render;	//1なら次回は全面描画する（生成・削除・分割構成の変更時）
+	int surface_dirty;	//Waylandサーフェスの内容が変わった
+	int clip_valid;	//今回の描画範囲（clip_*）が有効なら1
+	int64_t clip_x0;
+	int64_t clip_y0;
+	int64_t clip_x1;
+	int64_t clip_y1;
+	int prev_clip_valid;	//前回実際に描いた範囲。ダブルバッファの修復用に今回分と和集合を取る
+	int64_t prev_clip_x0;
+	int64_t prev_clip_y0;
+	int64_t prev_clip_x1;
+	int64_t prev_clip_y1;
 	//フレームバッファー受け取りスレッドとの連携（表裏バッファの入れ替え保護と起床パイプ）
 	pthread_mutex_t frame_mutex;
 	int wakeup_fd[2];

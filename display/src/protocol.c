@@ -161,6 +161,11 @@ static int apply_object_args(struct server *server, struct display_object *objec
 //payload_length にその長さを返す（呼び出し側がステータスの後に送る）。
 uint8_t handle_command(struct server *server, uint8_t command, struct proto_arg *args, int argc, uint8_t *payload, size_t *payload_length) {
 	*payload_length = 0;
+	//オブジェクトの生成・削除と初期化は、部分再描画の差分では追えないので全面描画にする
+	if (command == COMMAND_INIT || command == COMMAND_CREATE_OBJECT ||
+		command == COMMAND_DELETE_OBJECT || command == COMMAND_DELETE_ALL_OBJECTS) {
+		server->force_full_render = 1;
+	}
 	switch (command) {
 	case COMMAND_INIT:
 		//初期化: ここでバックエンドを作り、画面が出る/切り替わる
