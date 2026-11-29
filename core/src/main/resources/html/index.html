@@ -88,6 +88,8 @@
 		let mel = {
 			webpage: document.getElementById("WEBPAGE")
 		};
+		//表示中のWEBPAGEのポート(同じポートが来たら読み直さない)
+		let current_webpage_port = -1;
 
 		window.addEventListener("load", async function() {
 			connect();
@@ -113,6 +115,13 @@
 					switch (type) {
 						case 0x31: {
 							const port = view.getInt32(1);
+							//ポートが変わっていないのにsrcを入れ直すとIFRAMEが
+							//再読み込みされて、ちらつきやダイアログ消失の原因になる
+							//(WebSocketの再接続時にも現在のポートが送られてくる)
+							if (port == current_webpage_port) {
+								return;
+							}
+							current_webpage_port = port;
 							if (port == 0) {
 								//アプリが居ないときは無を指す
 								mel.webpage.src = "about:blank";
