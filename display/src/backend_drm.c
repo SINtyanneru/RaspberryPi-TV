@@ -155,18 +155,44 @@ static void drm_destroy(struct backend *backend) {
 	free(backend);
 }
 
+//KMSデバイスを開いてリソースを取得する。表示機能の無いデバイス（描画専用GPU等）では失敗する。
+static int open_kms_device(const char *device, drmModeRes **resources_out) {
+	int fd = open(device, O_RDWR | O_CLOEXEC);
+	if (fd < 0) {
+		return -1;
+	}
+	drmModeRes *resources = drmModeGetResources(fd);
+	if (resources == NULL || resources->count_connectors == 0) {
+		if (resources != NULL) {
+			drmModeFreeResources(resources);
+		}
+		close(fd);
+		return -1;
+	}
+	*resources_out = resources;
+	return fd;
+}
+
 struct backend *backend_drm_create(const char *device, int request_width, int request_height) {
 	struct drm_data *data = calloc(1, sizeof(*data));
-	data->fd = open(device, O_RDWR | O_CLOEXEC);
+	drmModeRes *resources = NULL;
+	data->fd = open_kms_device(device, &resources);
 	if (data->fd < 0) {
-		perror("rtv-display: open DRM device");
-		free(data);
-		return NULL;
+		//指定デバイスが表示用でない場合に備えて他のcardも探す（Pi 4では描画専用GPUがcard0になることがある）
+		for (int i = 0; i < 8 && data->fd < 0; i++) {
+			char path[32];
+			snprintf(path, sizeof(path), "/dev/dri/card%d", i);
+			if (strcmp(path, device) == 0) {
+				continue;
+			}
+			data->fd = open_kms_device(path, &resources);
+			if (data->fd >= 0) {
+				fprintf(stderr, "rtv-display: using DRM device %s\n", path);
+			}
+		}
 	}
-	drmModeRes *resources = drmModeGetResources(data->fd);
-	if (resources == NULL) {
-		fprintf(stderr, "rtv-display: drmModeGetResources failed\n");
-		close(data->fd);
+	if (data->fd < 0) {
+		fprintf(stderr, "rtv-display: no usable DRM device found\n");
 		free(data);
 		return NULL;
 	}

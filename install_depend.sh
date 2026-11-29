@@ -46,5 +46,12 @@ if [ ! -f "$FONT_DIR/UDEVGothic-Regular.ttf" ]; then
 	rm -rf "$TMP_DIR"
 	echo "installed: UDEV Gothic"
 fi
+#display(rtv-display)はfontconfig経由でも探すので、rootのときはfontconfigから見える場所へも置く
+if [ "$(id -u)" = "0" ] && [ -f "$FONT_DIR/UDEVGothic-Regular.ttf" ] && [ ! -f /usr/local/share/fonts/UDEVGothic-Regular.ttf ]; then
+	mkdir -p /usr/local/share/fonts
+	cp "$FONT_DIR/UDEVGothic-Regular.ttf" "$FONT_DIR/UDEVGothic-Bold.ttf" /usr/local/share/fonts/
+	fc-cache -f /usr/local/share/fonts
+	echo "installed: UDEV Gothic (system)"
+fi
 
 echo "setup done"

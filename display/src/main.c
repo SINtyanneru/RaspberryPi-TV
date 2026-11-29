@@ -392,7 +392,9 @@ static const char *find_font_path(void) {
 		FcPattern *matched = FcFontMatch(NULL, pattern, &result);
 		if (matched != NULL) {
 			FcChar8 *file = NULL;
-			if (FcPatternGetString(matched, FC_FILE, 0, &file) == FcResultMatch && file != NULL) {
+			FcChar8 *family = NULL;
+			//FcFontMatchは見つからなくても代替フォントを返すので、本当にUDEV Gothicのときだけ採用する
+			if (FcPatternGetString(matched, FC_FAMILY, 0, &family) == FcResultMatch && family != NULL && strstr((const char *)family, "UDEV Gothic") != NULL && FcPatternGetString(matched, FC_FILE, 0, &file) == FcResultMatch && file != NULL) {
 				snprintf(buffer, sizeof(buffer), "%s", (const char *)file);
 			}
 			FcPatternDestroy(matched);
@@ -412,6 +414,7 @@ static const char *find_font_path(void) {
 	const char *candidates[] = {
 		"/usr/share/fonts/truetype/udev-gothic/UDEVGothic-Regular.ttf",
 		"/usr/share/fonts/opentype/udev-gothic/UDEVGothic-Regular.ttf",
+		"/var/raspberrypi-tv/.local/share/fonts/UDEVGothic-Regular.ttf",
 		home_path,
 		"UDEVGothic-Regular.ttf",
 		NULL,

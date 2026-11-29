@@ -5,6 +5,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.HashMap;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -27,9 +28,13 @@ public class Installer {
 		}
 	}
 	
-	//インストール系は出力をそのまま端末へ流す(sudoのパスワード入力もここで受ける)
+	//インストール系の出力はキャッシュ内のログファイルへ流す。
+	//標準出力はコアとのRSDF通信に使っているため、ここへ書くと通信が壊れて起動が止まる。
 	private static int run_install(String... command) throws Exception {
-		Process process = new ProcessBuilder(command).inheritIO().start();
+		ProcessBuilder pb = new ProcessBuilder(command);
+		pb.redirectErrorStream(true);
+		pb.redirectOutput(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("install.log").toFile()));
+		Process process = pb.start();
 		return process.waitFor();
 	}
 
@@ -42,8 +47,8 @@ public class Installer {
 	}
 
 	private static String get_latest_version() throws Exception {
-		HttpClient client = HttpClient.newHttpClient();
-		HttpRequest request = HttpRequest.newBuilder(URI.create("https://pypi.org/pypi/yt-dlp/json")).GET().build();
+		HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+		HttpRequest request = HttpRequest.newBuilder(URI.create("https://pypi.org/pypi/yt-dlp/json")).timeout(Duration.ofSeconds(10)).GET().build();
 		HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
 		JsonNode root = new ObjectMapper().readTree(response.body());
 		return root.get("info").get("version").asText();
@@ -96,10 +101,20 @@ public class Installer {
 			System.exit(1);
 		}
 
-		String current = get_yt_dlp_version();
-		String latest = get_latest_version();
-		if (compare_version(current, latest) < 0) {
-			run_install("python3", "-m", "pip", "install", "--break-system-packages", "-U", "yt-dlp");
+		//バージョン確認はネットワーク次第なので、失敗しても起動は止めない
+		try {
+			String current = get_yt_dlp_version();
+			if (current != null) {
+				String latest = get_latest_version();
+				if (compare_version(current, latest) < 0) {
+					run_install("python3", "-m", "pip", "install", "--break-system-packages", "-U", "yt-dlp");
+				}
+			}
+		} catch (Exception e) {
+			Main.send_message(new HashMap<>(){{
+				put("TYPE", "LOG");
+				put("TEXT", "yt-dlpのバージョン確認に失敗しました");
+			}});
 		}
 	}
 }
