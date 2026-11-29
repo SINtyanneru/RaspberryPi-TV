@@ -62,8 +62,48 @@ public class Player {
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
 	//音声を遅らせる量(ms)。映像はデコード・変換とフレームバッファー経由の分だけ
-	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる
-	private final static int AUDIO_DELAY_MS = 80;
+	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる。
+	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
+	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
+
+	//保存済みの音声遅延を読む(無ければ既定値80ms)
+	private static int load_audio_delay_ms() {
+		try {
+			int value = Integer.parseInt(Files.readString(Main.base_dir.resolve("audio_delay_ms.txt")).trim());
+			if (value < 0) {
+				return 0;
+			}
+			if (value > 2000) {
+				return 2000;
+			}
+			return value;
+		} catch (Exception e) {
+			return 80;
+		}
+	}
+
+	public static int get_audio_delay_ms() {
+		return audio_delay_ms.get();
+	}
+
+	//音声の遅延を変更する(保存して、再生中なら現在位置から再生し直して即反映する)
+	public static void set_audio_delay_ms(int value) {
+		if (value < 0) {
+			value = 0;
+		}
+		if (value > 2000) {
+			value = 2000;
+		}
+		audio_delay_ms.set(value);
+		try {
+			Files.writeString(Main.base_dir.resolve("audio_delay_ms.txt"), String.valueOf(value));
+		} catch (Exception e) {
+			//保存できなくても今回の変更は反映する
+		}
+		if (playing_id.get() != null && playing_process.get() != null) {
+			seek_internal(play_position_ms.get());
+		}
+	}
 
 	//音声の出力先。HDMIのALSAカード名はマシンによって違う(Piはvc4hdmi0、IntelはHDMI等)ので、/proc/asound/cardsから探す
 	private static String detect_audio_device() {
@@ -732,7 +772,7 @@ public class Player {
 					}
 					//映像側の遅れに合わせて音声を遅らせる
 					command.add("-af");
-					command.add("adelay=" + AUDIO_DELAY_MS);
+					command.add("adelay=" + audio_delay_ms.get());
 					command.add("-f");
 					command.add("alsa");
 					command.add(AUDIO_DEVICE);
