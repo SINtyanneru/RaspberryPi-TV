@@ -416,6 +416,11 @@ public class Core {
 		return builder;
 	}
 
+	//バナーの「UPDATEING NOW.」を点滅させるための保持領域(点滅スレッドが描き直す)
+	private static String[] update_banner_art_row_list = null;
+	private static int update_banner_art_width = 0;
+	private static volatile boolean update_banner_blink_run = false;
+
 	//アップデート画面のバナーをコンソール上部に表示し、以降の出力をその下でスクロールさせる
 	//(「UPDATEING」の綴りは本人の指定どおり。UPDATINGではない)
 	//中央寄せや画面幅への拡張はせず、左寄せで単純に出す(幅に合わせて引き伸ばすと実機で崩れたため)。
@@ -460,10 +465,69 @@ public class Core {
 		sb.append("\u001B[").append(banner_height + 1).append(";1H");
 		System.out.print(sb.toString());
 		System.out.flush();
+
+		//「UPDATEING NOW.」の点滅を始める(1行目の赤い余白の下、2行目から5行分)
+		update_banner_art_row_list = art_line_list.get(0);
+		update_banner_art_width = art_width;
+		update_banner_blink_run = true;
+		Thread blink_thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				boolean visible = true;
+				while (update_banner_blink_run) {
+					try {
+						Thread.sleep(500);
+					} catch (InterruptedException e) {
+						break;
+					}
+					if (update_banner_blink_run == false) {
+						break;
+					}
+					visible = (visible == false);
+					paint_update_banner_art(visible);
+				}
+			}
+		});
+		blink_thread.setDaemon(true);
+		blink_thread.start();
+	}
+
+	//バナーの「UPDATEING NOW.」(2行目からの5行)を描き直す。visible=falseなら赤い空白にする
+	//カーソル位置は保存して戻すので、下のスクロール領域のログ出力とは干渉しない
+	private static void paint_update_banner_art(boolean visible) {
+		if (update_banner_art_row_list == null) {
+			return;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.append("\u001B[s");	//カーソル位置を保存
+		sb.append("\u001B[41;1;37m");	//背景=赤、太字の白文字
+		for (int i = 0; i < update_banner_art_row_list.length; i++) {
+			sb.append("\u001B[").append(2 + i).append(";1H");
+			if (visible) {
+				StringBuilder line = new StringBuilder(update_banner_art_row_list[i]);
+				while (line.length() < update_banner_art_width) {
+					line.append(' ');
+				}
+				sb.append(line);
+			} else {
+				for (int x = 0; x < update_banner_art_width; x++) {
+					sb.append(' ');
+				}
+			}
+		}
+		sb.append("\u001B[0m");	//色を戻す
+		sb.append("\u001B[u");	//カーソル位置を復元
+		synchronized (System.out) {
+			System.out.print(sb.toString());
+			System.out.flush();
+		}
 	}
 
 	//バナー表示で変えたスクロール領域を全画面に戻す
 	private static void reset_update_screen() {
+		//点滅を止めて、バナーは表示状態で残す
+		update_banner_blink_run = false;
+		paint_update_banner_art(true);
 		System.out.print("\u001B[r\u001B[0m");
 		System.out.flush();
 	}
