@@ -166,6 +166,24 @@ public class Core {
 				}
 			})));
 			add(new TopMenuItem("OPEN_SHELL", "シェルを開く", Optional.empty()));
+			add(new TopMenuItem("EXIT_CORE", "ラズパイTVを終了", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					exit_core();
+				}
+			})));
+			add(new TopMenuItem("SHUTDOWN", "シャットダウン", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					shutdown_system();
+				}
+			})));
+			add(new TopMenuItem("REBOOT", "再起動", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					reboot_system();
+				}
+			})));
 		}}));
 		topmenu_category.add(new TopMenuCategory("APP", "アプリ", new ArrayList<>()));
 
@@ -212,6 +230,69 @@ public class Core {
 			}
 		}
 		show_topmenu();
+	}
+
+	//ラズパイTV自体を終了する:アプリが動いていれば終了を伝え、Display等を全部閉じてプロセスを終わる
+	public static void exit_core() {
+		if (runing_app) {
+			try {
+				exit_app();
+			} catch (Exception e) {
+			}
+		}
+		try {
+			Main.display.close();
+		} catch (Exception e) {
+		}
+		try {
+			Main.hdmi_cec.close();
+		} catch (Exception e) {
+		}
+		System.exit(0);
+	}
+
+	//本体をシャットダウンする
+	public static void shutdown_system() {
+		//--devでは実行しない
+		if (Main.DEV) {
+			System.out.println("シャットダウンは--devでは実行できません。");
+			return;
+		}
+		try {
+			Main.display.close();
+		} catch (Exception e) {
+		}
+		try {
+			Main.hdmi_cec.close();
+		} catch (Exception e) {
+		}
+		try {
+			new ProcessBuilder("systemctl", "poweroff").inheritIO().start();
+		} catch (Exception e) {
+			System.out.println("シャットダウンに失敗しました: " + e);
+		}
+	}
+
+	//本体を再起動する
+	public static void reboot_system() {
+		//--devでは実行しない
+		if (Main.DEV) {
+			System.out.println("再起動は--devでは実行できません。");
+			return;
+		}
+		try {
+			Main.display.close();
+		} catch (Exception e) {
+		}
+		try {
+			Main.hdmi_cec.close();
+		} catch (Exception e) {
+		}
+		try {
+			new ProcessBuilder("systemctl", "reboot").inheritIO().start();
+		} catch (Exception e) {
+			System.out.println("再起動に失敗しました: " + e);
+		}
 	}
 
 	//アップデート用:Display等を全部閉じて、更新処理（apt→依存→Git→ビルド）を実行し、成功したら再起動する
