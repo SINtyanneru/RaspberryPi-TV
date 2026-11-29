@@ -38,7 +38,7 @@ StartLimitIntervalSec=60
 StartLimitBurst=3
 
 [Service]
-Type=simple
+Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
 ExecStart=/usr/bin/java -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.0-full.jar
 Restart=on-failure
