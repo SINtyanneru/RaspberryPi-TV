@@ -55,7 +55,7 @@ CLIENT_LIBS=$(pkg-config --libs wayland-client)
 
 $CC $CFLAGS $DRM_DEFINE $TEXT_DEFINE -I"$GEN" -Isrc $SERVER_CFLAGS $DRM_CFLAGS $TEXT_CFLAGS \
 	-o "$OUT/rtv-display" \
-	src/main.c src/backend_headless.c src/backend_drm.c src/backend_window.c \
+	src/main.c src/render.c src/framebuffer.c src/protocol.c src/backend_headless.c src/backend_drm.c src/backend_window.c \
 	"$GEN/xdg-shell-protocol.c" \
 	$SERVER_LIBS $DRM_LIBS $TEXT_LIBS -lm
 
