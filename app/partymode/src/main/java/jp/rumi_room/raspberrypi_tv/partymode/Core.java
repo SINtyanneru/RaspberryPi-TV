@@ -27,6 +27,8 @@ public class Core {
 	private static int download_title_scroll = 0;
 	private static String indicate_error_text = null;
 	private static long indicate_error_until = 0;
+	//ダウンロード完了後、この時刻までIndicateを消し続ける(完了直後の消去フレームが捨てられた時の保険)
+	private static long indicate_clear_until = 0;
 
 	private static ObservableList<PlayItem> play_queue = new ObservableList<>();
 	private static BlockingQueue<UUID> download_queue = new ArrayBlockingQueue<>(100);
@@ -53,6 +55,11 @@ public class Core {
 					if (download_current_id != null) {
 						download_title_scroll += 2;
 						draw_indicate();
+					} else if (indicate_error_text == null && System.currentTimeMillis() < indicate_clear_until) {
+						//完了直後の消去フレームは直前の進捗フレームとの間隔が短く、
+						//display側のフレームバッファ読み取りで「古いフレーム」として
+						//捨てられることがある。間隔を空けて送り直せば確実に消える
+						clear_indicate();
 					}
 					try {
 						Thread.sleep(33);
@@ -133,6 +140,9 @@ public class Core {
 
 				send_log("再生キューに追加: " + pi.get_title());
 				Player.add_wait_queue(pi.get_id());
+				//完了直後の消去フレームがdisplay側で捨てられても消えるよう、
+				//しばらくスクロール用スレッドから消し続ける
+				indicate_clear_until = System.currentTimeMillis() + 500;
 			} catch (Exception ex) {
 				download_current_id = null;
 				StringWriter string_writer = new StringWriter();
