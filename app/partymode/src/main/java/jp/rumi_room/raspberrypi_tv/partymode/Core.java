@@ -504,20 +504,9 @@ public class Core {
 		}
 
 		//Youtube
-		String host = url.getHost();
-		if (host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com") || host.equals("music.youtube.com") || host.equals("youtu.be")) {
-			//動画IDが取れるURL(youtu.be、/shorts/、/live/等)は、通常のwatch形式へそろえる
-			//(ショート動画も通常の動画と全く同じ扱いにできる)
-			String normalized_id = get_video_id(url);
-			if (normalized_id == null && host.equals("youtu.be")) {
-				String path = url.getPath();
-				if (path != null && path.length() > 1) {
-					normalized_id = path.substring(1).split("/")[0];
-				}
-			}
-			if (normalized_id != null && normalized_id.isEmpty() == false) {
-				url = URI.create("https://www.youtube.com/watch?v=" + normalized_id);
-			}
+		URI youtube_url = normalize_youtube_url(url);
+		if (youtube_url != null) {
+			url = youtube_url;
 
 			String video_id;
 			String title;
@@ -612,7 +601,28 @@ public class Core {
 		return false;
 	}
 
-	private static String get_video_id(URI uri) {
+	//YouTubeのURLなら、動画IDが取れるものは通常のwatch形式へそろえたURLを返す(YouTubeでなければnull、動画IDが取れなければ元のURLをそのまま返す)
+	static URI normalize_youtube_url(URI url) {
+		String host = url.getHost();
+		if (host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com") || host.equals("music.youtube.com") || host.equals("youtu.be")) {
+			//動画IDが取れるURL(youtu.be、/shorts/、/live/等)は、通常のwatch形式へそろえる
+			//(ショート動画も通常の動画と全く同じ扱いにできる)
+			String normalized_id = get_video_id(url);
+			if (normalized_id == null && host.equals("youtu.be")) {
+				String path = url.getPath();
+				if (path != null && path.length() > 1) {
+					normalized_id = path.substring(1).split("/")[0];
+				}
+			}
+			if (normalized_id != null && normalized_id.isEmpty() == false) {
+				return URI.create("https://www.youtube.com/watch?v=" + normalized_id);
+			}
+			return url;
+		}
+		return null;
+	}
+
+	static String get_video_id(URI uri) {
 		// /shorts/<ID> のようなパス形式
 		String path = uri.getPath();
 		if (path != null) {
