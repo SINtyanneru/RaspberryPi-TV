@@ -28,6 +28,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.TestPattern;
 import jp.rumi_room.raspberrypi_tv.partymode.Tool.YtDlp;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayerRequest;
@@ -63,25 +64,69 @@ public class Player {
 		return paused.get();
 	}
 
-	//映像フレームバッファを黒で塗りつぶす(何も再生していない時に、最後のフレームが残らないように)
-	private static void fill_video_black() {
+	//待機中のテストパターン表示
+	private static AtomicBoolean pattern_running = new AtomicBoolean(false);
+	private static Thread pattern_thread = null;
+
+	//何も再生していない間、RCK-2テストパターンを映像フレームバッファへ流し続ける
+	private static void start_pattern() {
 		if (Main.vide_fb == null) {
 			return;
 		}
-		try {
-			//不透明な黒1行分を作り、画面の高さぶん繰り返し送る
-			ByteBuffer row = ByteBuffer.allocateDirect(Main.screen_width * 4);
-			row.order(ByteOrder.nativeOrder());
-			IntBuffer row_int = row.asIntBuffer();
-			for (int x = 0; x < Main.screen_width; x++) {
-				row_int.put(0xFF000000);
+		if (pattern_thread != null && pattern_thread.isAlive()) {
+			return;
+		}
+		pattern_running.set(true);
+		pattern_thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				run_pattern();
 			}
+		});
+		pattern_thread.start();
+	}
+
+	private static void stop_pattern() {
+		pattern_running.set(false);
+		Thread thread = pattern_thread;
+		if (thread != null) {
+			try {
+				thread.join(1000);
+			} catch (InterruptedException e) {
+			}
+			pattern_thread = null;
+		}
+	}
+
+	private static void run_pattern() {
+		try {
+			int width = Main.screen_width;
+			int height = Main.screen_height;
+			int[] pixel_list = new int[width * height];
+			ByteBuffer frame = ByteBuffer.allocateDirect(width * height * 4);
+			frame.order(ByteOrder.nativeOrder());
+			IntBuffer frame_int = frame.asIntBuffer();
 			SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(Main.vide_fb));
 			try {
-				for (int y = 0; y < Main.screen_height; y++) {
-					row.position(0);
-					while (row.hasRemaining()) {
-						channel.write(row);
+				long start_ms = System.currentTimeMillis();
+				while (pattern_running.get()) {
+					long frame_start_ms = System.currentTimeMillis();
+					double t = (frame_start_ms - start_ms) / 1000.0;
+					TestPattern.draw(pixel_list, width, height, t);
+					frame_int.position(0);
+					frame_int.put(pixel_list);
+					frame.position(0);
+					while (frame.hasRemaining()) {
+						channel.write(frame);
+					}
+					//30fps目安(描画にかかった時間は差し引く)
+					long sleep_ms = 33 - (System.currentTimeMillis() - frame_start_ms);
+					if (sleep_ms > 0) {
+						try {
+							Thread.sleep(sleep_ms);
+						} catch (InterruptedException e) {
+							return;
+						}
 					}
 				}
 			} finally {
@@ -377,8 +422,8 @@ public class Player {
 	}
 
 	public static void main() {
-		//起動直後はまだ何も再生していないので、映像は黒にしておく
-		fill_video_black();
+		//起動直後はまだ何も再生していないので、テストパターンを流しておく
+		start_pattern();
 
 		//スキャン(早送り・巻き戻し)の駆動スレッド。1秒ごとにシークを繰り返して高速に移動する
 		//間隔の間も通常再生で進むぶんを差し引いて、実効が倍率どおりになるようにする
@@ -484,6 +529,9 @@ public class Player {
 					put("TYPE", "LOG");
 					put("TEXT", "ffmpeg起動: " + log_source);
 				}});
+
+				//再生が始まるのでテストパターンを止める
+				stop_pattern();
 
 				//再生状態を公開する(SSEで配信するため)
 				scan_rate.set(0);
@@ -606,8 +654,8 @@ public class Player {
 				play_position_ms.set(0);
 				play_duration_ms.set(0);
 				notify_position();
-				//再生が終わったら映像を黒に戻す(次の再生が始まれば、そのフレームで上書きされる)
-				fill_video_black();
+				//再生が終わったらテストパターンに戻す(次の再生が始まれば、そのフレームで上書きされる)
+				start_pattern();
 				final int final_exit_code = exit_code;
 				Main.send_message(new HashMap<>(){{
 					put("TYPE", "LOG");
