@@ -473,26 +473,51 @@ public class Player {
 		return 0;
 	}
 
-	//ハードウェアデコード(h264_v4l2m2m)が使えるか判定する。
-	//映像がH.264で、かつ先頭30フレームを実際にデコードできたら使う。
+	//ハードウェアデコード(v4l2m2m)が使えるか判定し、使うデコーダ名を返す。
+	//コーデックに対応するv4l2m2mデコーダがあり、かつ先頭30フレームを実際に
+	//デコードできたら使う。ラッパーだけあって実ハードが無いコーデックは、
+	//試しデコードで弾かれてソフトウェアデコードのままになる。
 	//ライブは対象外(呼び出し側で判定済み)。
-	private static boolean check_hw_decode(PlayItem pi) {
+	private static String check_hw_decode(PlayItem pi) {
 		try {
 			Process probe = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", pi.get_file_path().toString()).start();
 			BufferedReader probe_reader = new BufferedReader(new InputStreamReader(probe.getInputStream()));
 			String codec = probe_reader.readLine();
 			probe.waitFor();
-			if (codec == null || codec.trim().equals("h264") == false) {
-				return false;
+			if (codec == null) {
+				return null;
 			}
-			Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", "h264_v4l2m2m", "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
+			codec = codec.trim();
+			String decoder = null;
+			if (codec.equals("h264")) {
+				decoder = "h264_v4l2m2m";
+			} else if (codec.equals("hevc")) {
+				decoder = "hevc_v4l2m2m";
+			} else if (codec.equals("vp9")) {
+				decoder = "vp9_v4l2m2m";
+			} else if (codec.equals("vp8")) {
+				decoder = "vp8_v4l2m2m";
+			} else if (codec.equals("mpeg4")) {
+				decoder = "mpeg4_v4l2m2m";
+			} else if (codec.equals("mpeg2video")) {
+				decoder = "mpeg2_v4l2m2m";
+			} else if (codec.equals("vc1")) {
+				decoder = "vc1_v4l2m2m";
+			}
+			if (decoder == null) {
+				return null;
+			}
+			Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", decoder, "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
 			if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
 				test.destroyForcibly();
-				return false;
+				return null;
 			}
-			return test.exitValue() == 0;
+			if (test.exitValue() != 0) {
+				return null;
+			}
+			return decoder;
 		} catch (Exception ex) {
-			return false;
+			return null;
 		}
 	}
 
@@ -618,9 +643,9 @@ public class Player {
 				load_subtitles(pi);
 
 				//ハードウェアデコードを使うか決める(ローカルファイルのみ。先に試しデコードで確認する)
-				boolean use_hw_decode = false;
+				String hw_decoder = null;
 				if (pi.get_live() == false) {
-					use_hw_decode = check_hw_decode(pi);
+					hw_decoder = check_hw_decode(pi);
 				}
 
 				int exit_code = 0;
@@ -643,10 +668,10 @@ public class Player {
 						}
 					} else {
 						command.add("-re");
-						if (use_hw_decode) {
-							//映像デコードをハードウェア(h264_v4l2m2m)へ逃がす
+						if (hw_decoder != null) {
+							//映像デコードをハードウェア(v4l2m2m)へ逃がす
 							command.add("-c:v");
-							command.add("h264_v4l2m2m");
+							command.add(hw_decoder);
 						}
 						command.add("-i");
 						command.add(pi.get_file_path().toString());
@@ -726,8 +751,8 @@ public class Player {
 						continue;
 					}
 					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
-					if (use_hw_decode && exit_code != 0) {
-						use_hw_decode = false;
+					if (hw_decoder != null && exit_code != 0) {
+						hw_decoder = null;
 						Main.send_message(new HashMap<>(){{
 							put("TYPE", "LOG");
 							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
