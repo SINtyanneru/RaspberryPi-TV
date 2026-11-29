@@ -44,7 +44,12 @@ struct drm_data {
 	//ハードウェアプレーン探索の結果（初回create_plane時に調べる）
 	int planes_checked;
 	int planes_supported;
+	uint32_t primary_id;
 	uint32_t primary_zpos;
+	uint32_t primary_zpos_id;
+	uint64_t primary_zmin;
+	uint64_t primary_zmax;
+	int primary_zpos_immutable;
 	uint32_t overlay_ids[8];
 	int overlay_used[8];
 	int overlay_count;
@@ -389,7 +394,8 @@ static void discover_planes(struct drm_data *data) {
 		}
 		if (type == DRM_PLANE_TYPE_PRIMARY) {
 			uint64_t zpos = 0;
-			find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &zpos, NULL, NULL, NULL);
+			data->primary_zpos_id = find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &zpos, &data->primary_zmin, &data->primary_zmax, &data->primary_zpos_immutable);
+			data->primary_id = plane_id;
 			data->primary_zpos = (uint32_t)zpos;
 			have_primary = 1;
 		} else if (type == DRM_PLANE_TYPE_OVERLAY && data->overlay_count < 8) {
@@ -470,6 +476,21 @@ static int plane_commit(struct backend_plane *plane, uint32_t fb_id) {
 	return result;
 }
 
+//プレーンのzposだけをアトミックコミットで変える（プライマリを上げるために使う）
+static int set_plane_zpos(struct drm_data *data, uint32_t plane_id, uint32_t zpos_prop_id, uint64_t value) {
+	drmModeAtomicReq *req = drmModeAtomicAlloc();
+	if (req == NULL) {
+		return -1;
+	}
+	drmModeAtomicAddProperty(req, plane_id, zpos_prop_id, value);
+	int result = drmModeAtomicCommit(data->fd, req, 0, NULL);
+	if (result != 0) {
+		fprintf(stderr, "rtv-display: failed to set plane %u zpos to %llu: %s\n", plane_id, (unsigned long long)value, strerror(errno));
+	}
+	drmModeAtomicFree(req);
+	return result;
+}
+
 struct backend_plane *backend_create_plane(struct backend *backend, uint32_t width, uint32_t height, uint8_t *pixels_out[2], uint32_t *stride_out) {
 	if (backend->kind != BACKEND_DRM) {
 		return NULL;
@@ -491,15 +512,30 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 		return NULL;
 	}
 	uint32_t plane_id = data->overlay_ids[slot];
-	//zposでプライマリより下に置ける場合だけ使う（UIが映像に隠れないように）
+	//zposでプライマリより下に置ける場合だけ使う（UIが映像に隠れないように）。
+	//vc4ではプライマリのzposが0で、下に空きが無いことがある。その場合は
+	//プライマリ側のzposを上げて下に置けるようにする（プライマリの表示は
+	//レガシーなページ反転で行っており、zposの変更には影響しない）。
 	uint64_t zmin = 0;
 	uint64_t zmax = 0;
+	uint64_t zcur = 0;
 	int immutable = 0;
-	uint32_t zpos_id = find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", NULL, &zmin, &zmax, &immutable);
-	if (zpos_id == 0 || immutable || data->primary_zpos == 0 ||
-		(uint64_t)(data->primary_zpos - 1) < zmin || (uint64_t)(data->primary_zpos - 1) > zmax) {
-		fprintf(stderr, "rtv-display: overlay plane cannot go below the primary (zpos)\n");
+	uint32_t zpos_id = find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &zcur, &zmin, &zmax, &immutable);
+	if (zpos_id == 0) {
+		fprintf(stderr, "rtv-display: overlay plane has no zpos property\n");
 		return NULL;
+	}
+	uint64_t overlay_zpos = immutable ? zcur : zmin;
+	if (overlay_zpos >= (uint64_t)data->primary_zpos) {
+		uint64_t target = overlay_zpos + 1;
+		if (data->primary_zpos_id == 0 || data->primary_zpos_immutable ||
+			target < data->primary_zmin || target > data->primary_zmax ||
+			set_plane_zpos(data, data->primary_id, data->primary_zpos_id, target) != 0) {
+			fprintf(stderr, "rtv-display: overlay plane cannot go below the primary (zpos)\n");
+			return NULL;
+		}
+		fprintf(stderr, "rtv-display: raised primary plane zpos to %llu\n", (unsigned long long)target);
+		data->primary_zpos = (uint32_t)target;
 	}
 	struct backend_plane *plane = calloc(1, sizeof(*plane));
 	plane->data = data;
@@ -507,7 +543,7 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 	plane->plane_id = plane_id;
 	plane->src_width = width;
 	plane->src_height = height;
-	plane->zpos_value = data->primary_zpos - 1;
+	plane->zpos_value = overlay_zpos;
 	plane->zpos_min = zmin;
 	plane->zpos_max = zmax;
 	plane->prop_zpos = zpos_id;

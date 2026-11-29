@@ -24,10 +24,12 @@ import java.util.regex.Pattern;
 import org.eclipse.jgit.api.CheckoutCommand;
 import org.eclipse.jgit.api.Git;
 import org.eclipse.jgit.api.PullResult;
+import org.eclipse.jgit.lib.ObjectId;
 import org.eclipse.jgit.lib.TextProgressMonitor;
 
 import jp.rumi_room.raspberrypi_tv.Tool.QrCode;
 import jp.rumi_room.raspberrypi_tv.Type.AppInfo;
+import jp.rumi_room.raspberrypi_tv.Type.DisplayObject;
 import jp.rumi_room.raspberrypi_tv.Type.MenuItem;
 import jp.rumi_room.raspberrypi_tv.Type.DisplayFramebuffer;
 import jp.rumi_room.raspberrypi_tv.Type.DisplayRect;
@@ -179,7 +181,15 @@ public class Core {
 			})));
 		}}));
 		topmenu_category.add(new TopMenuCategory("SETTING", "設定", new ArrayList<>(){{
-			add(new TopMenuItem("WHAT", "これについて", Optional.empty()));
+			add(new TopMenuItem("WHAT", "これについて", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					try {
+						open_info();
+					} catch (Exception e) {
+					}
+				}
+			})));
 			add(new TopMenuItem("UPDATE", "アップデート", Optional.of(new Runnable() {
 				@Override
 				public void run() {
@@ -210,6 +220,9 @@ public class Core {
 		}
 
 		init_topmenu_objects();
+
+		//音声のデフォルト出力先をテレビ(HDMI)に固定する
+		setup_default_sink();
 
 		//メインループ
 		while (true) {
@@ -622,6 +635,187 @@ public class Core {
 		return "127.0.0.1";
 	}
 
+	//「これについて」の情報パネル
+	private final static long INFO_Z = 30000;
+	private static boolean info_open = false;
+	private static List<DisplayObject> info_object_list = new ArrayList<>();
+
+	//情報パネルを開く(バージョンとシステム情報を並べる。閉じるのはキー入力側で受ける)
+	private static void open_info() throws IOException {
+		if (info_open) {
+			return;
+		}
+		String[][] line_list = {
+			{"ラズパイTVバージョン", Main.VERSION},
+			{"Coreバージョン", Main.VERSION},
+			{"Displayプロセスバージョン", get_process_version(Main.DISPLAY_PATH)},
+			{"HDMI-CECプロセスバージョン", get_process_version(Main.HDMI_CEC_PATH)},
+			{"GitコミットID", get_git_commit()},
+			{"OSバージョン", get_os_version()},
+			{"IPアドレス", get_local_ip()},
+			{"MACアドレス", get_local_mac()},
+			{"ホスト名", get_hostname()},
+		};
+
+		long display_width = Main.display.get_width();
+		long display_height = Main.display.get_height();
+		long title_size = display_height * 54 / 1080;
+		long text_size = display_height * 34 / 1080;
+		long hint_size = display_height * 28 / 1080;
+		long line_height = text_size + display_height * 26 / 1080;
+		long padding = display_height * 44 / 1080;
+		long panel_width = display_width * 3 / 5;
+		long panel_height = padding * 2 + title_size + line_height + line_list.length * line_height + hint_size;
+		long panel_x = (display_width - panel_width) / 2;
+		long panel_y = (display_height - panel_height) / 2;
+
+		DisplayRect back = new DisplayRect(panel_x, panel_y, panel_width, panel_height, 0xFF, 0xFF, 0xFF, 0xE0);
+		back.set_z(INFO_Z);
+		info_object_list.add(Main.display.create_object(back));
+
+		long text_x = panel_x + padding;
+		long y = panel_y + padding;
+		DisplayText title = new DisplayText(text_x, y, title_size, "RaspberryPi TV について", 0x00, 0x00, 0x00, 0xFF);
+		title.set_z(INFO_Z);
+		info_object_list.add(Main.display.create_object(title));
+		y += title_size + (line_height - text_size);
+
+		for (String[] line : line_list) {
+			DisplayText text = new DisplayText(text_x, y, text_size, line[0] + ": " + line[1], 0x00, 0x00, 0x00, 0xFF);
+			text.set_z(INFO_Z);
+			info_object_list.add(Main.display.create_object(text));
+			y += line_height;
+		}
+
+		DisplayText hint = new DisplayText(text_x, y, hint_size, "キーを押すと閉じます", 0x66, 0x66, 0x66, 0xFF);
+		hint.set_z(INFO_Z);
+		info_object_list.add(Main.display.create_object(hint));
+
+		info_open = true;
+	}
+
+	private static void close_info() throws IOException {
+		for (DisplayObject object : info_object_list) {
+			object.delete();
+		}
+		info_object_list.clear();
+		info_open = false;
+	}
+
+	//プロセスに--versionを付けて実行し、バージョン文字列を得る(取れなければ「不明」)
+	private static String get_process_version(String path) {
+		try {
+			Process process = new ProcessBuilder(path, "--version").redirectErrorStream(true).start();
+			String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+			process.waitFor();
+			if (out.isEmpty() == false) {
+				return out;
+			}
+		} catch (Exception e) {
+		}
+		return "不明";
+	}
+
+	//このビルドのGitコミットID(リポジトリはuser.dirの1つ上。アップデート処理と同じ前提)
+	private static String get_git_commit() {
+		try {
+			Path repo_dir = Path.of(System.getProperty("user.dir"), "..").normalize();
+			Git git = Git.open(repo_dir.toFile());
+			try {
+				ObjectId head = git.getRepository().resolve("HEAD");
+				if (head != null) {
+					return head.getName();
+				}
+			} finally {
+				git.close();
+			}
+		} catch (Exception e) {
+		}
+		return "不明";
+	}
+
+	//OSの表示名(/etc/os-releaseのPRETTY_NAME)
+	private static String get_os_version() {
+		try {
+			for (String line : Files.readAllLines(Path.of("/etc/os-release"))) {
+				if (line.startsWith("PRETTY_NAME=")) {
+					String value = line.substring("PRETTY_NAME=".length()).trim();
+					if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+						value = value.substring(1, value.length() - 1);
+					}
+					return value;
+				}
+			}
+		} catch (Exception e) {
+		}
+		return System.getProperty("os.name") + " " + System.getProperty("os.version");
+	}
+
+	//自機のMACアドレス(get_local_ipと同じインターフェースの選び方で、ハードウェアアドレスを返す)
+	private static String get_local_mac() {
+		String fallback = null;
+		try {
+			Enumeration<NetworkInterface> interface_list = NetworkInterface.getNetworkInterfaces();
+			while (interface_list.hasMoreElements()) {
+				NetworkInterface ni = interface_list.nextElement();
+				if (ni.isLoopback() || ni.isUp() == false) {
+					continue;
+				}
+				byte[] mac = ni.getHardwareAddress();
+				if (mac == null) {
+					continue;
+				}
+				boolean has_local = false;
+				Enumeration<InetAddress> address_list = ni.getInetAddresses();
+				while (address_list.hasMoreElements()) {
+					InetAddress address = address_list.nextElement();
+					if (address instanceof Inet4Address && address.isSiteLocalAddress()) {
+						has_local = true;
+						break;
+					}
+				}
+				if (has_local == false) {
+					continue;
+				}
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < mac.length; i++) {
+					if (i > 0) {
+						sb.append(':');
+					}
+					sb.append(String.format("%02X", mac[i]));
+				}
+				String name = ni.getName();
+				if (name.startsWith("eth") || name.startsWith("en") || name.startsWith("wl")) {
+					return sb.toString();
+				}
+				if (fallback == null) {
+					fallback = sb.toString();
+				}
+			}
+		} catch (Exception e) {
+		}
+		if (fallback != null) {
+			return fallback;
+		}
+		return "不明";
+	}
+
+	//ホスト名(/etc/hostname優先)
+	private static String get_hostname() {
+		try {
+			String name = Files.readString(Path.of("/etc/hostname")).trim();
+			if (name.isEmpty() == false) {
+				return name;
+			}
+		} catch (Exception e) {
+		}
+		try {
+			return InetAddress.getLocalHost().getHostName();
+		} catch (Exception e) {
+		}
+		return "不明";
+	}
+
 	//QRコードのフレームをフレームバッファーへ流し込む
 	private static void write_qr_frame() throws Exception {
 		byte[] frame = QrCode.build_frame(menu_url, 300);
@@ -951,6 +1145,15 @@ public class Core {
 		if (keycode == null) return;
 		if (ending_app) return;
 
+		//情報パネル表示中は、どのキーでも閉じる(キーは消費する)
+		if (info_open) {
+			try {
+				close_info();
+			} catch (Exception e) {
+			}
+			return;
+		}
+
 		switch (keycode) {
 			case HdmiCec.KEY_POWER: {
 				System.out.println("電源ON");
@@ -1070,6 +1273,36 @@ public class Core {
 				if (runing_app) App.send_key(keycode);
 			}
 		}
+	}
+
+	//音声のデフォルト出力先(Raspberry Pi 4のvc4 HDMI0)。
+	//ファームウェア側の音声(mailbox)がデフォルトに選ばれるとテレビから音が出ないため、HDMIに固定する
+	private final static String DEFAULT_SINK = "alsa_output.platform-fef00700.hdmi.hdmi-stereo";
+
+	//デフォルトシンクをHDMIへ固定する(裏スレッドで、サーバーとシンクの出現を待ちながら数回試す)。
+	//install_pi.sh側のWirePlumber設定でも同じ指定をしているので、これはその保険
+	private static void setup_default_sink() {
+		if (Main.DEV) {
+			return;
+		}
+		Thread thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				for (int i = 0; i < 30; i++) {
+					try {
+						Process process = new ProcessBuilder(Main.PACTL, "set-default-sink", DEFAULT_SINK).start();
+						if (process.waitFor() == 0) {
+							return;
+						}
+						Thread.sleep(2000);
+					} catch (Exception e) {
+						return;
+					}
+				}
+			}
+		});
+		thread.setDaemon(true);
+		thread.start();
 	}
 
 	//音量を変える(PipeWireのPulse互換に対してpactlでデフォルトシンクを操作する。0〜100%に収める)

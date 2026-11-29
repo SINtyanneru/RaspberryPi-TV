@@ -259,12 +259,85 @@ public class TestPattern {
 	}
 
 	//パターン本体(bufへ1フレーム描く。tは開始からの秒数で、75%バーのスクロールに使う)
+	//静的フレームのキャッシュ(時計と75%カラーバーと円以外は動かないので、初回だけ描いて使い回す)
+	private static int[] static_buf = null;
+	private static int static_width = 0;
+	private static int static_height = 0;
+
 	public static void draw(int[] buf, int width, int height, double t) {
+		if (static_buf == null || static_width != width || static_height != height) {
+			static_buf = new int[width * height];
+			draw_static(static_buf, width, height);
+			static_width = width;
+			static_height = height;
+		}
+		System.arraycopy(static_buf, 0, buf, 0, buf.length);
+
 		Canvas cv = new Canvas(buf, width, height);
+		float sw = width;
+		float sh = height;
+		float scx = sw / 2.0f;
+		float gs = sh / 22.0f;
+		float band_y = (sh / 2.0f - gs * 7.5f) + gs * 13.0f;
+
+		//時計(12時間表記、AMは+、PMは-)
 		LocalTime now = LocalTime.now();
 		int hour24 = now.getHour();
 		int minute = now.getMinute();
 		int second = now.getSecond();
+		int hour = hour24 % 12;
+		if (hour == 0) {
+			hour = 12;
+		}
+		float dw = gs * 0.28f;
+		float dh = gs * 0.56f;
+		float gap = dw * 0.9f;
+		float clock_w = dw * 7.5f + gap * 2.0f;
+		float sign_w = dw * 0.7f;
+		float cx0 = scx - (sign_w + gap + clock_w) / 2.0f;
+		float cy0 = band_y + (gs - dh) / 2.0f;
+		float bar_t = gs * 0.06f;
+		cv.fill_rect(cx0, cy0 + dh / 2.0f - bar_t / 2.0f, sign_w, bar_t, WHITE);
+		if (hour24 < 12) {
+			cv.fill_rect(cx0 + sign_w / 2.0f - bar_t / 2.0f, cy0 + dh / 2.0f - sign_w / 2.0f, bar_t, sign_w, WHITE);
+		}
+		float nx0 = cx0 + sign_w + gap;
+		draw_number(cv, nx0, cy0, dw, dh, hour, true, WHITE);
+		draw_number(cv, nx0 + dw * 2.5f + gap, cy0, dw, dh, minute, true, WHITE);
+		draw_number(cv, nx0 + dw * 5.0f + gap * 2.0f, cy0, dw, dh, second, true, WHITE);
+		float dot = gs * 0.07f;
+		for (int c = 0; c < 2; c++) {
+			float dot_x = nx0 + dw * 2.5f + gap / 2.0f - dot / 2.0f + (dw * 2.5f + gap) * c;
+			cv.fill_rect(dot_x, cy0 + dh * 0.25f - dot / 2.0f, dot, dot, WHITE);
+			cv.fill_rect(dot_x, cy0 + dh * 0.75f - dot / 2.0f, dot, dot, WHITE);
+		}
+
+		//75%カラーバー(動く)
+		int[] bar75 = new int[]{0xC0C0C0, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0};
+		float bar75_h = gs * 2.0f;
+		float bar75_w = gs * 4.0f;
+		float bar75_cycle = bar75_w * 7.0f;
+		float bar75_off = (float) ((t * 120.0) % bar75_cycle);
+		float base = bar75_off - bar75_cycle;
+		while (base < sw) {
+			for (int i = 0; i < 7; i++) {
+				cv.fill_rect(base + i * bar75_w, sh - bar75_h - gs, bar75_w, bar75_h, bar75[i]);
+			}
+			base += bar75_cycle;
+		}
+
+		//外側・内側の囲い(縦の辺がカラーバーと重なるため、静的側には入れずバーより後に描く)
+		cv.stroke_rect(0.0f, 0.0f, sw, sh, 2.0f, WHITE);
+		float margin = gs / 2.0f;
+		cv.stroke_rect(margin, margin, sw - margin * 2.0f, sh - margin * 2.0f, 2.0f, 0xFFFF00);
+
+		//円(動く部分より後に描くため、静的側には入れず毎回最後に描く)
+		cv.circle_outline(scx, sh / 2.0f, sh / 2.1f, 2.0f, WHITE);
+	}
+
+	//静的な部分だけを描く(時計・75%カラーバー・円は含まない)
+	private static void draw_static(int[] buf, int width, int height) {
+		Canvas cv = new Canvas(buf, width, height);
 
 		float sw = width;
 		float sh = height;
@@ -352,51 +425,9 @@ public class TestPattern {
 		float band_y = cry + gs * (center_rect_height - 2.0f);
 		cv.fill_rect(crx, band_y, crw, gs, BLACK);
 
-		//時計(12時間表記、AMは+、PMは-)
-		int hour = hour24 % 12;
-		if (hour == 0) {
-			hour = 12;
-		}
-		float dw = gs * 0.28f;
-		float dh = gs * 0.56f;
-		float gap = dw * 0.9f;
-		float clock_w = dw * 7.5f + gap * 2.0f;
-		float sign_w = dw * 0.7f;
-		float cx0 = scx - (sign_w + gap + clock_w) / 2.0f;
-		float cy0 = band_y + (gs - dh) / 2.0f;
-		float bar_t = gs * 0.06f;
-		cv.fill_rect(cx0, cy0 + dh / 2.0f - bar_t / 2.0f, sign_w, bar_t, WHITE);
-		if (hour24 < 12) {
-			cv.fill_rect(cx0 + sign_w / 2.0f - bar_t / 2.0f, cy0 + dh / 2.0f - sign_w / 2.0f, bar_t, sign_w, WHITE);
-		}
-		float nx0 = cx0 + sign_w + gap;
-		draw_number(cv, nx0, cy0, dw, dh, hour, true, WHITE);
-		draw_number(cv, nx0 + dw * 2.5f + gap, cy0, dw, dh, minute, true, WHITE);
-		draw_number(cv, nx0 + dw * 5.0f + gap * 2.0f, cy0, dw, dh, second, true, WHITE);
-		float dot = gs * 0.07f;
-		for (int c = 0; c < 2; c++) {
-			float dot_x = nx0 + dw * 2.5f + gap / 2.0f - dot / 2.0f + (dw * 2.5f + gap) * c;
-			cv.fill_rect(dot_x, cy0 + dh * 0.25f - dot / 2.0f, dot, dot, WHITE);
-			cv.fill_rect(dot_x, cy0 + dh * 0.75f - dot / 2.0f, dot, dot, WHITE);
-		}
-
 		//黒→白の大きな変化の後にリンギングなどがないかチェック
 		cv.fill_rect(crx, band_y, gs * 4.0f, gs, WHITE);
 		cv.fill_rect(crx + crw - gs * 4.0f, band_y, gs * 4.0f, gs, WHITE);
-
-		//75%カラーバー(動く)
-		int[] bar75 = new int[]{0xC0C0C0, 0xC0C000, 0x00C0C0, 0x00C000, 0xC000C0, 0xC00000, 0x0000C0};
-		float bar75_h = gs * 2.0f;
-		float bar75_w = gs * 4.0f;
-		float bar75_cycle = bar75_w * 7.0f;
-		float bar75_off = (float) ((t * 120.0) % bar75_cycle);
-		float base = bar75_off - bar75_cycle;
-		while (base < sw) {
-			for (int i = 0; i < 7; i++) {
-				cv.fill_rect(base + i * bar75_w, sh - bar75_h - gs, bar75_w, bar75_h, bar75[i]);
-			}
-			base += bar75_cycle;
-		}
 
 		//アンチフィールド
 		float af_w = gs * 3.0f;
@@ -405,17 +436,7 @@ public class TestPattern {
 		draw_anti_pal(cv, sw - gs - af_w, gs, af_w, af_h);
 		draw_anti_secam(cv, sw - gs - af_w, sh - gs * 7.0f, af_w, af_h);
 
-		//外側の囲い
-		cv.stroke_rect(0.0f, 0.0f, sw, sh, 2.0f, WHITE);
-
-		//内側の囲い
-		float margin = gs / 2.0f;
-		cv.stroke_rect(margin, margin, sw - margin * 2.0f, sh - margin * 2.0f, 2.0f, 0xFFFF00);
-
 		//自由欄
 		cv.fill_rect(scx - (gs * 10.0f) / 2.0f, gs, gs * 10.0f, gs * 2.0f, BLACK);
-
-		//円
-		cv.circle_outline(scx, scy, sh / 2.1f, 2.0f, WHITE);
 	}
 }

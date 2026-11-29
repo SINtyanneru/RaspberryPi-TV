@@ -100,6 +100,16 @@ Restart=no
 WantedBy=multi-user.target
 EOF
 
+#音声のデフォルト出力先をテレビ(HDMI)に固定する。
+#Pi 4にはファームウェア側の音声(mailbox)もあり、そちらがデフォルトに選ばれるとテレビから音が出ないため、
+#vc4のHDMI0シンクをWirePlumberの既定として指定しておく（コア側でもpactlで同じ指定をする保険あり）
+mkdir -p /etc/wireplumber/wireplumber.conf.d
+cat > /etc/wireplumber/wireplumber.conf.d/50-rtv-default-sink.conf <<'EOF'
+wireplumber.settings = {
+  default.configured.audio.sink = "alsa_output.platform-fef00700.hdmi.hdmi-stereo"
+}
+EOF
+
 systemctl daemon-reload
 systemctl enable raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service raspberrypi-tv.service
 
