@@ -57,8 +57,9 @@ public class Player {
 
 	private final static ObjectMapper OM = new ObjectMapper();
 
-	//音声の出力先(Pulseのデバイス名。動画再生とテストトーンで共用)
-	private final static String AUDIO_DEVICE = "partymode";
+	//音声の出力先(ALSAのHDMIデバイス。動画再生とテストトーンで共用)
+	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
+	private final static String AUDIO_DEVICE = "hdmi:CARD=vc4hdmi0,DEV=0";
 	//テストパターンのテストトーン用ffmpegプロセス
 	private static AtomicReference<Process> tone_process = new AtomicReference<>(null);
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
@@ -283,7 +284,7 @@ public class Player {
 			command.add("-map");
 			command.add("[a]");
 			command.add("-f");
-			command.add("pulse");
+			command.add("alsa");
 			command.add(AUDIO_DEVICE);
 			Process tone = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
 			tone_process.set(tone);
@@ -472,6 +473,54 @@ public class Player {
 		return 0;
 	}
 
+	//ハードウェアデコード(v4l2m2m)が使えるか判定し、使うデコーダ名を返す。
+	//コーデックに対応するv4l2m2mデコーダがあり、かつ先頭30フレームを実際に
+	//デコードできたら使う。ラッパーだけあって実ハードが無いコーデックは、
+	//試しデコードで弾かれてソフトウェアデコードのままになる。
+	//ライブは対象外(呼び出し側で判定済み)。
+	private static String check_hw_decode(PlayItem pi) {
+		try {
+			Process probe = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", pi.get_file_path().toString()).start();
+			BufferedReader probe_reader = new BufferedReader(new InputStreamReader(probe.getInputStream()));
+			String codec = probe_reader.readLine();
+			probe.waitFor();
+			if (codec == null) {
+				return null;
+			}
+			codec = codec.trim();
+			String decoder = null;
+			if (codec.equals("h264")) {
+				decoder = "h264_v4l2m2m";
+			} else if (codec.equals("hevc")) {
+				decoder = "hevc_v4l2m2m";
+			} else if (codec.equals("vp9")) {
+				decoder = "vp9_v4l2m2m";
+			} else if (codec.equals("vp8")) {
+				decoder = "vp8_v4l2m2m";
+			} else if (codec.equals("mpeg4")) {
+				decoder = "mpeg4_v4l2m2m";
+			} else if (codec.equals("mpeg2video")) {
+				decoder = "mpeg2_v4l2m2m";
+			} else if (codec.equals("vc1")) {
+				decoder = "vc1_v4l2m2m";
+			}
+			if (decoder == null) {
+				return null;
+			}
+			Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", decoder, "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
+			if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
+				test.destroyForcibly();
+				return null;
+			}
+			if (test.exitValue() != 0) {
+				return null;
+			}
+			return decoder;
+		} catch (Exception ex) {
+			return null;
+		}
+	}
+
 	public static void main() {
 		//起動直後はまだ何も再生していないので、テストパターンを流しておく
 		start_pattern();
@@ -593,6 +642,12 @@ public class Player {
 				notify_position();
 				load_subtitles(pi);
 
+				//ハードウェアデコードを使うか決める(ローカルファイルのみ。先に試しデコードで確認する)
+				String hw_decoder = null;
+				if (pi.get_live() == false) {
+					hw_decoder = check_hw_decode(pi);
+				}
+
 				int exit_code = 0;
 				long start_offset_ms = 0;
 				while (true) {
@@ -613,6 +668,11 @@ public class Player {
 						}
 					} else {
 						command.add("-re");
+						if (hw_decoder != null) {
+							//映像デコードをハードウェア(v4l2m2m)へ逃がす
+							command.add("-c:v");
+							command.add(hw_decoder);
+						}
 						command.add("-i");
 						command.add(pi.get_file_path().toString());
 					}
@@ -629,7 +689,7 @@ public class Player {
 					command.add("-pix_fmt");
 					command.add("bgra");
 					command.add("unix://" + Main.vide_fb);
-					//音声(PipeWireのPulse互換へ。音量均一化はダウンロード時に済ませてある)
+					//音声(ALSAで直接HDMIへ。音量均一化はダウンロード時に済ませてある)
 					//ライブで映像と音声が別URLの時は、音声は2番目の入力から取る
 					command.add("-map");
 					if (pi.get_live() && stream_url_list.size() >= 2) {
@@ -638,7 +698,7 @@ public class Player {
 						command.add("0:a:0");
 					}
 					command.add("-f");
-					command.add("pulse");
+					command.add("alsa");
 					command.add(AUDIO_DEVICE);
 
 					play_position_ms.set(start_offset_ms);
@@ -688,6 +748,15 @@ public class Player {
 					if (seek_request_ms.get() >= 0) {
 						start_offset_ms = seek_request_ms.get();
 						seek_request_ms.set(-1);
+						continue;
+					}
+					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
+					if (hw_decoder != null && exit_code != 0) {
+						hw_decoder = null;
+						Main.send_message(new HashMap<>(){{
+							put("TYPE", "LOG");
+							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
+						}});
 						continue;
 					}
 					//自然に終わった(キュー上で次があり、ダウンロード済みなら続けて再生する)

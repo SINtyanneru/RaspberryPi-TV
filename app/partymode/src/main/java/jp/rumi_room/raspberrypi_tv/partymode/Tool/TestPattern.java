@@ -104,9 +104,14 @@ public class TestPattern {
 
 		//円の輪郭(行ごとに内外の弦を塗る)
 		void circle_outline(float cx, float cy, float r, float lw, int c) {
+			circle_outline_rows(cx, cy, r, lw, c, Integer.MIN_VALUE, Integer.MAX_VALUE);
+		}
+
+		//円の輪郭のうち、行範囲[row_min, row_max]だけを描く
+		void circle_outline_rows(float cx, float cy, float r, float lw, int c, int row_min, int row_max) {
 			float ri = r - lw;
-			int y0 = (int) Math.floor(cy - r);
-			int y1 = (int) Math.ceil(cy + r);
+			int y0 = Math.max((int) Math.floor(cy - r), row_min);
+			int y1 = Math.min((int) Math.ceil(cy + r), row_max);
 			for (int yy = y0; yy <= y1; yy++) {
 				float dy = yy + 0.5f - cy;
 				float rem_o = r * r - dy * dy;
@@ -259,19 +264,21 @@ public class TestPattern {
 	}
 
 	//パターン本体(bufへ1フレーム描く。tは開始からの秒数で、75%バーのスクロールに使う)
-	//静的フレームのキャッシュ(時計と75%カラーバーと円以外は動かないので、初回だけ描いて使い回す)
-	private static int[] static_buf = null;
-	private static int static_width = 0;
-	private static int static_height = 0;
+	//ベースフレームのキャッシュ(時計と75%カラーバー以外は動かないので、静的部分と
+	//囲いと円までを初回だけ描いて使い回す。毎フレームの描画は時計とバーと、
+	//バーと重なる部分の描き直しだけになる)
+	private static int[] base_buf = null;
+	private static int base_width = 0;
+	private static int base_height = 0;
 
 	public static void draw(int[] buf, int width, int height, double t) {
-		if (static_buf == null || static_width != width || static_height != height) {
-			static_buf = new int[width * height];
-			draw_static(static_buf, width, height);
-			static_width = width;
-			static_height = height;
+		if (base_buf == null || base_width != width || base_height != height) {
+			base_buf = new int[width * height];
+			draw_base(base_buf, width, height);
+			base_width = width;
+			base_height = height;
 		}
-		System.arraycopy(static_buf, 0, buf, 0, buf.length);
+		System.arraycopy(base_buf, 0, buf, 0, buf.length);
 
 		Canvas cv = new Canvas(buf, width, height);
 		float sw = width;
@@ -326,12 +333,31 @@ public class TestPattern {
 			base += bar75_cycle;
 		}
 
-		//外側・内側の囲い(縦の辺がカラーバーと重なるため、静的側には入れずバーより後に描く)
+		//バーと重なる部分の囲い(縦の辺)と円を、バーの上から描き直す
+		//(囲いと円の全体はベースフレーム側に描いてある)
+		int strip_y0 = Math.round(sh - bar75_h - gs);
+		int strip_y1 = Math.round(sh - gs);
+		float margin = gs / 2.0f;
+		cv.fill_rect(0.0f, strip_y0, 2.0f, strip_y1 - strip_y0, WHITE);
+		cv.fill_rect(sw - 2.0f, strip_y0, 2.0f, strip_y1 - strip_y0, WHITE);
+		cv.fill_rect(margin, strip_y0, 2.0f, strip_y1 - strip_y0, 0xFFFF00);
+		cv.fill_rect(sw - margin - 2.0f, strip_y0, 2.0f, strip_y1 - strip_y0, 0xFFFF00);
+		cv.circle_outline_rows(scx, sh / 2.0f, sh / 2.1f, 2.0f, WHITE, strip_y0, strip_y1 - 1);
+	}
+
+	//ベースフレーム(静的部分+囲い+円。時計と75%カラーバーだけが毎フレーム動く)
+	private static void draw_base(int[] buf, int width, int height) {
+		draw_static(buf, width, height);
+		Canvas cv = new Canvas(buf, width, height);
+		float sw = width;
+		float sh = height;
+		float scx = sw / 2.0f;
+		float gs = sh / 22.0f;
+		//外側・内側の囲い
 		cv.stroke_rect(0.0f, 0.0f, sw, sh, 2.0f, WHITE);
 		float margin = gs / 2.0f;
 		cv.stroke_rect(margin, margin, sw - margin * 2.0f, sh - margin * 2.0f, 2.0f, 0xFFFF00);
-
-		//円(動く部分より後に描くため、静的側には入れず毎回最後に描く)
+		//円
 		cv.circle_outline(scx, sh / 2.0f, sh / 2.1f, 2.0f, WHITE);
 	}
 

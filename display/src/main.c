@@ -137,6 +137,19 @@ struct server {
 	size_t in_length;
 	//再描画の予約（タイマー）。NULLでなければ予約済み
 	struct wl_event_source *render_timer_source;
+	//分割描画（ハードウェアプレーン使用時）。プレーンはプライマリ面より上に
+	//置くため、境界（最も下のプレーンFB）より上のオブジェクトは上位キャンバス
+	//（最前面のARGBプレーン）へ描き、それ以外は通常のプライマリ面へ描く
+	struct backend_plane *top_canvas;
+	uint8_t *top_pixels[2];
+	uint32_t top_stride;
+	int top_next;
+	uint32_t *top_shadow;
+	int split_valid;
+	int64_t split_z;
+	uint64_t split_seq;
+	//上位キャンバスへ描画中（プリマルチプライド合成にする）なら1
+	int premul;
 #ifdef HAVE_TEXT
 	//テキスト描画用フォント（UDEV Gothic）。初回利用時に読み込む。
 	FT_Library ft_library;
@@ -205,6 +218,16 @@ static void blend_pixel(struct server *server, int64_t x, int64_t y, uint8_t r, 
 		*dst = 0xFF000000 | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
 		return;
 	}
+	if (server->premul) {
+		//上位キャンバス用: 下地はプリマルチプライド済みとして、アルファも含めて合成する
+		uint32_t ia = 0xFF - a;
+		uint32_t na = a + ((*dst >> 24) * ia) / 0xFF;
+		uint32_t nr = ((uint32_t)r * a + ((*dst >> 16) & 0xFF) * ia) / 0xFF;
+		uint32_t ng = ((uint32_t)g * a + ((*dst >> 8) & 0xFF) * ia) / 0xFF;
+		uint32_t nb = ((uint32_t)b * a + (*dst & 0xFF) * ia) / 0xFF;
+		*dst = (na << 24) | (nr << 16) | (ng << 8) | nb;
+		return;
+	}
 	uint32_t nr = ((uint32_t)r * a + ((*dst >> 16) & 0xFF) * (0xFF - a)) / 0xFF;
 	uint32_t ng = ((uint32_t)g * a + ((*dst >> 8) & 0xFF) * (0xFF - a)) / 0xFF;
 	uint32_t nb = ((uint32_t)b * a + (*dst & 0xFF) * (0xFF - a)) / 0xFF;
@@ -240,6 +263,15 @@ static void draw_rect(struct server *server, struct display_object *object) {
 			uint32_t *dst = &backend->pixels[y * width + x];
 			if (object->a == 0xFF) {
 				*dst = 0xFF000000 | ((uint32_t)object->r << 16) | ((uint32_t)object->g << 8) | object->b;
+			} else if (server->premul) {
+				//上位キャンバス用: 下地はプリマルチプライド済みとして、アルファも含めて合成する
+				uint32_t a = object->a;
+				uint32_t ia = 0xFF - a;
+				uint32_t na = a + ((*dst >> 24) * ia) / 0xFF;
+				uint32_t r = (object->r * a + ((*dst >> 16) & 0xFF) * ia) / 0xFF;
+				uint32_t g = (object->g * a + ((*dst >> 8) & 0xFF) * ia) / 0xFF;
+				uint32_t b = (object->b * a + (*dst & 0xFF) * ia) / 0xFF;
+				*dst = (na << 24) | (r << 16) | (g << 8) | b;
 			} else {
 				uint32_t a = object->a;
 				uint32_t r = (object->r * a + ((*dst >> 16) & 0xFF) * (0xFF - a)) / 0xFF;
@@ -562,6 +594,20 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 	int64_t cy0 = y0 < 0 ? 0 : y0;
 	int64_t cx1 = x1 > width ? width : x1;
 	int64_t cy1 = y1 > height ? height : y1;
+	if (object->plane == NULL && object->has_frame && object->frame_front != NULL &&
+		!object->fb_alpha &&
+		object->width == object->src_width && object->height == object->src_height) {
+		//1:1表示の高速パス: 画素ごとの割り算をやめて、行ごとに流し込む
+		for (int64_t y = cy0; y < cy1; y++) {
+			const uint32_t *src_row = (const uint32_t *)object->frame_front + (size_t)(y - y0) * object->src_width + (size_t)(cx0 - x0);
+			uint32_t *dst_row = &backend->pixels[y * width + cx0];
+			int64_t count = cx1 - cx0;
+			for (int64_t x = 0; x < count; x++) {
+				dst_row[x] = src_row[x] | 0xFF000000;
+			}
+		}
+		return;
+	}
 	for (int64_t y = cy0; y < cy1; y++) {
 		//表示サイズへリサイズ（最近傍）しながら描く
 		uint64_t sy = (uint64_t)(y - y0) * object->src_height / object->height;
@@ -637,6 +683,52 @@ static int compare_objects(const void *a, const void *b) {
 	return 0;
 }
 
+//分割描画の境界より上（上位キャンバス側）のオブジェクトかどうか
+static int is_above_split(struct server *server, struct display_object *object) {
+	if (!server->split_valid) {
+		return 0;
+	}
+	if (object->z != server->split_z) {
+		return object->z > server->split_z;
+	}
+	return object->seq > server->split_seq;
+}
+
+//上位キャンバスへ、境界より上のオブジェクトを描いて表示する。
+//下地は透明で、合成はプリマルチプライド前提（premul）にする。
+static void render_top_canvas(struct server *server, struct display_object **order, int object_count) {
+	struct backend *backend = server->backend;
+	int width = backend->width;
+	int height = backend->height;
+	for (int i = 0; i < width * height; i++) {
+		server->top_shadow[i] = 0;
+	}
+	uint32_t *saved_pixels = backend->pixels;
+	backend->pixels = server->top_shadow;
+	server->premul = 1;
+	for (int i = 0; i < object_count; i++) {
+		struct display_object *object = order[i];
+		if (!is_above_split(server, object)) {
+			continue;
+		}
+		if (object->type == OBJECT_TYPE_FRAMEBUFFER && object->plane != NULL) {
+			//映像はハードウェアプレーン側にある。キャンバスには描かない
+			continue;
+		}
+		draw_object(server, object);
+	}
+	server->premul = 0;
+	backend->pixels = saved_pixels;
+	//シャドウ（密なストライド）からプレーンバッファ（pitch付き）へコピーしてフリップ
+	uint8_t *dst = server->top_pixels[server->top_next];
+	for (int y = 0; y < height; y++) {
+		memcpy(dst + (size_t)y * server->top_stride, server->top_shadow + (size_t)y * width, (size_t)width * 4);
+	}
+	if (backend_plane_flip(backend, server->top_canvas, dst) == 0) {
+		server->top_next ^= 1;
+	}
+}
+
 static void render(struct server *server) {
 	if (server->backend == NULL) {
 		//初期化コマンド前は画面が無い
@@ -695,14 +787,17 @@ static void render(struct server *server) {
 		}
 		wl_shm_buffer_end_access(shm);
 	}
-	//オブジェクト（UI）はサーフェスの上に、zの小さい順（同点は作成順）に描く
+	//オブジェクト（UI）はサーフェスの上に、zの小さい順（同点は作成順）に描く。
+	//分割描画が有効な間は、境界以下のオブジェクトだけをプライマリ面へ描き、
+	//境界より上は上位キャンバスへ描く（render_top_canvas）。
 	int object_count = 0;
 	struct display_object *object;
 	wl_list_for_each(object, &server->objects, link) {
 		object_count++;
 	}
+	struct display_object **order = NULL;
 	if (object_count > 0) {
-		struct display_object **order = malloc(sizeof(*order) * (size_t)object_count);
+		order = malloc(sizeof(*order) * (size_t)object_count);
 		if (order != NULL) {
 			int i = 0;
 			wl_list_for_each(object, &server->objects, link) {
@@ -711,16 +806,27 @@ static void render(struct server *server) {
 			}
 			qsort(order, (size_t)object_count, sizeof(*order), compare_objects);
 			for (i = 0; i < object_count; i++) {
+				if (is_above_split(server, order[i])) {
+					continue;
+				}
 				draw_object(server, order[i]);
 			}
-			free(order);
 		} else {
 			wl_list_for_each(object, &server->objects, link) {
+				if (is_above_split(server, object)) {
+					continue;
+				}
 				draw_object(server, object);
 			}
 		}
 	}
 	backend->present(backend);
+	if (server->split_valid && server->top_canvas != NULL && order != NULL) {
+		render_top_canvas(server, order, object_count);
+	}
+	if (order != NULL) {
+		free(order);
+	}
 }
 
 static int render_timer_callback(void *data) {
@@ -1082,6 +1188,8 @@ static void framebuffer_disconnect_client(struct display_object *object) {
 	object->frame_received = 0;
 }
 
+static void refresh_framebuffer_layers(struct server *server);
+
 static int framebuffer_client_callback(int fd, uint32_t mask, void *data) {
 	struct display_object *object = data;
 	if (object->frame_back == NULL || object->frame_size == 0) {
@@ -1114,6 +1222,7 @@ static int framebuffer_client_callback(int fd, uint32_t mask, void *data) {
 						backend_destroy_plane(object->server->backend, object->plane);
 						object->plane = NULL;
 						object->plane_layer = -1;
+						refresh_framebuffer_layers(object->server);
 						schedule_render(object->server);
 					}
 				} else {
@@ -1246,9 +1355,10 @@ static int framebuffer_setup(struct server *server, struct display_object *objec
 
 //フレームバッファーのハードウェアプレーンの重なり順を、オブジェクトの
 //z（同点は作成順）に合わせる。プレーンはプライマリ（ソフトウェア描画の
-//面）より下にしか置けないため、ソフトウェア描画のフレームバッファーより
-//上に来るプレーンは順序が逆転してしまう。その場合はプレーンを手放して
-//ソフトウェア描画に落とす。
+//面）より上に置き、その上のオブジェクトは上位キャンバスへ描く（分割描画）。
+//ソフトウェア描画のフレームバッファーより上に来るプレーンや、プレーン
+//同士の間に他のオブジェクトが挟まる場合は、順序が逆転してしまうので
+//プレーンを手放してソフトウェア描画に落とす。
 static void refresh_framebuffer_layers(struct server *server) {
 	if (server->backend == NULL) {
 		return;
@@ -1285,7 +1395,59 @@ static void refresh_framebuffer_layers(struct server *server) {
 			}
 		}
 	}
-	//残ったプレーンへ、上にある順に層（プライマリ直下が0）を割り当てる
+	//プレーン同士の間にプレーンでないオブジェクト（UIなど）があると、その
+	//オブジェクトは分割描画では上位キャンバスへ行くため、間のプレーンより
+	//上に出てしまう。その場合は上側のプレーンを手放す。
+	{
+		int have_lowest = 0;
+		int64_t lowest_z = 0;
+		uint64_t lowest_seq = 0;
+		wl_list_for_each(object, &server->objects, link) {
+			if (object->type != OBJECT_TYPE_FRAMEBUFFER || object->plane == NULL) {
+				continue;
+			}
+			if (!have_lowest || object->z < lowest_z ||
+				(object->z == lowest_z && object->seq < lowest_seq)) {
+				have_lowest = 1;
+				lowest_z = object->z;
+				lowest_seq = object->seq;
+			}
+		}
+		if (have_lowest) {
+			struct display_object *plane_object;
+			wl_list_for_each(plane_object, &server->objects, link) {
+				if (plane_object->type != OBJECT_TYPE_FRAMEBUFFER || plane_object->plane == NULL) {
+					continue;
+				}
+				if (plane_object->z == lowest_z && plane_object->seq == lowest_seq) {
+					continue;
+				}
+				int blocked = 0;
+				wl_list_for_each(object, &server->objects, link) {
+					if (object->type == OBJECT_TYPE_FRAMEBUFFER) {
+						continue;
+					}
+					int above_lowest = object->z > lowest_z ||
+						(object->z == lowest_z && object->seq > lowest_seq);
+					int below_plane = object->z < plane_object->z ||
+						(object->z == plane_object->z && object->seq < plane_object->seq);
+					if (above_lowest && below_plane) {
+						blocked = 1;
+						break;
+					}
+				}
+				if (blocked) {
+					fprintf(stderr, "rtv-display: framebuffer %llu: dropping hardware plane to keep z order (an object between planes would render above it)\n",
+						(unsigned long long)plane_object->id);
+					backend_destroy_plane(server->backend, plane_object->plane);
+					plane_object->plane = NULL;
+					plane_object->plane_layer = -1;
+					schedule_render(server);
+				}
+			}
+		}
+	}
+	//残ったプレーンへ、下にある順に層（プライマリ直上が0）を割り当てる
 	int count = 0;
 	wl_list_for_each(object, &server->objects, link) {
 		if (object->type == OBJECT_TYPE_FRAMEBUFFER && object->plane != NULL) {
@@ -1308,8 +1470,8 @@ static void refresh_framebuffer_layers(struct server *server) {
 	}
 	qsort(order, (size_t)count, sizeof(*order), compare_objects);
 	for (i = 0; i < count; i++) {
-		//昇順の末尾が一番上。プライマリ直下を層0として数える
-		int layer = count - 1 - i;
+		//昇順の先頭が一番下。プライマリ直上を層0として数える
+		int layer = i;
 		struct display_object *target = order[i];
 		if (target->plane_layer == layer) {
 			continue;
@@ -1326,6 +1488,65 @@ static void refresh_framebuffer_layers(struct server *server) {
 		}
 	}
 	free(order);
+	//残ったプレーンの状態に合わせて、上位キャンバスと分割境界を更新する
+	int final_count = 0;
+	int64_t lowest_z = 0;
+	uint64_t lowest_seq = 0;
+	wl_list_for_each(object, &server->objects, link) {
+		if (object->type != OBJECT_TYPE_FRAMEBUFFER || object->plane == NULL) {
+			continue;
+		}
+		if (final_count == 0 || object->z < lowest_z ||
+			(object->z == lowest_z && object->seq < lowest_seq)) {
+			lowest_z = object->z;
+			lowest_seq = object->seq;
+		}
+		final_count++;
+	}
+	if (final_count == 0) {
+		if (server->top_canvas != NULL) {
+			backend_destroy_plane(server->backend, server->top_canvas);
+			server->top_canvas = NULL;
+		}
+		server->split_valid = 0;
+		return;
+	}
+	if (server->top_canvas == NULL) {
+		server->top_canvas = backend_create_top_canvas(server->backend, server->top_pixels, &server->top_stride);
+		if (server->top_canvas != NULL) {
+			backend_plane_set_geometry(server->backend, server->top_canvas, 0, 0, server->backend->width, server->backend->height);
+			if (server->top_shadow == NULL) {
+				server->top_shadow = calloc((size_t)server->backend->width * server->backend->height, sizeof(uint32_t));
+				if (server->top_shadow == NULL) {
+					backend_destroy_plane(server->backend, server->top_canvas);
+					server->top_canvas = NULL;
+				}
+			}
+		}
+	}
+	if (server->top_canvas == NULL ||
+		backend_plane_set_layer(server->backend, server->top_canvas, final_count) != 0) {
+		//上位キャンバスを用意できなければ分割描画はできない。
+		//全プレーンを手放してソフトウェア描画へ落とす
+		fprintf(stderr, "rtv-display: top canvas unavailable; falling back to software rendering\n");
+		wl_list_for_each(object, &server->objects, link) {
+			if (object->type == OBJECT_TYPE_FRAMEBUFFER && object->plane != NULL) {
+				backend_destroy_plane(server->backend, object->plane);
+				object->plane = NULL;
+				object->plane_layer = -1;
+			}
+		}
+		if (server->top_canvas != NULL) {
+			backend_destroy_plane(server->backend, server->top_canvas);
+			server->top_canvas = NULL;
+		}
+		server->split_valid = 0;
+		schedule_render(server);
+		return;
+	}
+	server->split_z = lowest_z;
+	server->split_seq = lowest_seq;
+	server->split_valid = 1;
 }
 
 static void apply_color(struct display_object *object, const uint8_t *color) {
@@ -1583,6 +1804,7 @@ static uint8_t handle_command(struct server *server, uint8_t command, struct pro
 			free(object->text);
 			free(object);
 		}
+		refresh_framebuffer_layers(server);
 		schedule_render(server);
 		return STATUS_OK;
 	}

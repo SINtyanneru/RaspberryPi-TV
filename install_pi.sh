@@ -29,70 +29,24 @@ cd "$INSTALL_DIR"
 mkdir -p /var/raspberrypi-tv
 mkdir -p /etc/raspberrypi_tv
 
+#ランタイムディレクトリはtmpfilesで用意する。複数ユニットでRuntimeDirectoryを共有すると、
+#1つを再起動したときにディレクトリごと消えて、残りのデーモンのソケットが見えなくなるため
+cat > /etc/tmpfiles.d/raspberrypi-tv.conf <<'EOF'
+d /run/raspberrypi-tv 0755 root root -
+EOF
+systemd-tmpfiles --create /etc/tmpfiles.d/raspberrypi-tv.conf
+
 #systemdデーモンのセットアップ（rootで実行する前提なのでUser=は指定しない）
-#音声用PipeWire一式:コアと同じXDG_RUNTIME_DIRで動かし、Pulse互換ソケットをサービス内から使えるようにする
-cat > /etc/systemd/system/raspberrypi-tv-pipewire.service <<'EOF'
-[Unit]
-Description=RaspberryPi TV PipeWire
-Before=raspberrypi-tv.service
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/pipewire
-RuntimeDirectory=raspberrypi-tv
-Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
-Restart=no
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-cat > /etc/systemd/system/raspberrypi-tv-wireplumber.service <<'EOF'
-[Unit]
-Description=RaspberryPi TV WirePlumber
-After=raspberrypi-tv-pipewire.service
-Before=raspberrypi-tv.service
-
-[Service]
-Type=simple
-#WirePlumberはセッションD-Busが無いと起動直後に終了してしまうので、専用のバスを抱かせる
-ExecStart=/usr/bin/dbus-run-session -- /usr/bin/wireplumber
-RuntimeDirectory=raspberrypi-tv
-Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
-Restart=no
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-cat > /etc/systemd/system/raspberrypi-tv-pipewire-pulse.service <<'EOF'
-[Unit]
-Description=RaspberryPi TV PipeWire Pulse
-After=raspberrypi-tv-pipewire.service
-Before=raspberrypi-tv.service
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/pipewire-pulse
-RuntimeDirectory=raspberrypi-tv
-Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
-Restart=no
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
+#音声はpartymodeのffmpegがALSAへ直接出すので、音声サーバーは立てない
 cat > /etc/systemd/system/raspberrypi-tv.service <<'EOF'
 [Unit]
 Description=RaspberryPi TV
-After=getty@tty1.service raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service
-Wants=raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service
+After=getty@tty1.service
 
 [Service]
 Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
 ExecStart=/usr/bin/java -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.0-full.jar
-RuntimeDirectory=raspberrypi-tv
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 
@@ -100,34 +54,14 @@ Restart=no
 WantedBy=multi-user.target
 EOF
 
-#音声のデフォルト出力先をテレビ(HDMI)に固定する。
-#Pi 4にはファームウェア側の音声(mailbox)もあり、そちらがデフォルトに選ばれるとテレビから音が出ないため、
-#vc4のHDMI0シンクをWirePlumberの既定として指定しておく（コア側でもpactlで同じ指定をする保険あり）
-mkdir -p /etc/wireplumber/wireplumber.conf.d
-cat > /etc/wireplumber/wireplumber.conf.d/50-rtv-default-sink.conf <<'EOF'
-wireplumber.settings = {
-  default.configured.audio.sink = "alsa_output.platform-fef00700.hdmi.hdmi-stereo"
-}
-
-#出力ノードをサスペンドしない(サスペンドするとストリームが来ても復帰せず無音になるため)
-monitor.alsa.rules = [
-  {
-    matches = [
-      {
-        node.name = "~alsa_output.*"
-      }
-    ]
-    actions = {
-      update-props = {
-        session.suspend-timeout-seconds = 0
-      }
-    }
-  }
-]
-EOF
+#旧バージョンの音声用PipeWire一式が残っていたら止めて撤去する
+#（動いているとHDMIのALSAデバイスを掴んだままになり、ffmpegが直接開けなくなるため）
+systemctl disable --now raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service 2>/dev/null || true
+rm -f /etc/systemd/system/raspberrypi-tv-pipewire.service /etc/systemd/system/raspberrypi-tv-wireplumber.service /etc/systemd/system/raspberrypi-tv-pipewire-pulse.service
+rm -f /etc/wireplumber/wireplumber.conf.d/50-rtv-default-sink.conf
 
 systemctl daemon-reload
-systemctl enable raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service raspberrypi-tv.service
+systemctl enable raspberrypi-tv.service
 
 echo "installed: raspberrypi-tv"
 

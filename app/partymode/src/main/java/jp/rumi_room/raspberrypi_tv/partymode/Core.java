@@ -211,29 +211,42 @@ public class Core {
 		Indicate.get_g().setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 		Indicate.get_g().drawImage(thumbnail, 0, 0, thumb_width, thumb_height, null);
 
-		//進捗(二段:上が全体のステップ、下がそのステップ内の進捗)
+		//進捗(二段:上がステップの区切り、下がそのステップ内の進捗)
 		int step = download_current_step;
 		int step_count = download_current_step_count;
-		int overall_percent = ((step - 1) * 100 + percent) * 100 / (step_count * 100);
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 		FontMetrics metrics = Indicate.get_g().getFontMetrics();
 		int text_slot = metrics.stringWidth("100%") + 10;
 
 		int bar_height = 20;
+		int step_bar_height = 28;
 		int bar_x = thumb_width + 50;
 		int bar_width = Main.indicate_width - bar_x - 50 - text_slot;
 		int bar_y = Main.indicate_height - bar_height - 10;
-		int overall_bar_y = bar_y - bar_height - 8;
+		int overall_bar_y = bar_y - step_bar_height - 8;
 		int text_x = bar_x + bar_width + 10;
 
-		//全体バー
-		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().fillRect(bar_x, overall_bar_y, bar_width, bar_height);
-		Indicate.get_g().setColor(Color.GREEN);
-		Indicate.get_g().fillRect(bar_x, overall_bar_y, bar_width * overall_percent / 100, bar_height);
-		int overall_text_y = overall_bar_y + (bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
-		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().drawString(step + "/" + step_count, text_x, overall_text_y);
+		//ステップ表示(ステップごとの区切り。今のステップまで色が付く。少しづつは増えない)
+		int cell_area_width = bar_width + text_slot;
+		int cell_gap = 4;
+		int cell_width = (cell_area_width - cell_gap * (step_count - 1)) / step_count;
+		Indicate.get_g().setFont(font.deriveFont(20.0f));
+		FontMetrics cell_metrics = Indicate.get_g().getFontMetrics();
+		int cell_text_y = overall_bar_y + (step_bar_height - cell_metrics.getHeight()) / 2 + cell_metrics.getAscent();
+		for (int s = 1; s <= step_count; s++) {
+			int cell_x = bar_x + (s - 1) * (cell_width + cell_gap);
+			if (s <= step) {
+				Indicate.get_g().setColor(Color.GREEN);
+			} else {
+				Indicate.get_g().setColor(Color.WHITE);
+			}
+			Indicate.get_g().fillRect(cell_x, overall_bar_y, cell_width, step_bar_height);
+			String cell_text = s + "ステップ目";
+			int cell_text_x = cell_x + (cell_width - cell_metrics.stringWidth(cell_text)) / 2;
+			Indicate.get_g().setColor(Color.BLACK);
+			Indicate.get_g().drawString(cell_text, cell_text_x, cell_text_y);
+		}
+		Indicate.get_g().setFont(font.deriveFont(32.0f));
 
 		//ステップ内バー
 		Indicate.get_g().setColor(Color.WHITE);

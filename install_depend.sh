@@ -14,7 +14,7 @@ sudo apt-get install -y \
 	libcec-dev libp8-platform-dev libudev-dev \
 	openjdk-25-jdk-headless maven \
 	git \
-	ffmpeg python3-pip pipewire pipewire-pulse wireplumber pulseaudio-utils dbus \
+	ffmpeg python3-pip \
 	curl unzip fontconfig
 
 #libp8-platform-devとlibudev-devは、libcec.pcのRequiresを
@@ -23,10 +23,8 @@ sudo apt-get install -y \
 #ffmpegはpartymodeの再生・字幕抽出に必須（無いと起動しない）。
 #yt-dlpはpartymodeが初回起動時にpipで自動インストールするので、
 #ここではpython3-pipだけを用意する。
-#音声出力はffmpegのpulse出力を使うため、PulseAudio互換サーバーが要る。
-#サービス専用のPipeWire一式（pipewire本体・wireplumber・pipewire-pulse）をsystemdで立てる（install_pi.sh側）。
-#pulseaudio-utilsはpactl用（コアがCECの音量操作で使う）。pipewire-pulseだけではpactlが入らない。
-#dbusはwireplumberをdbus-run-sessionで起動するために要る。
+#音声出力はffmpegのALSA出力でHDMIへ直接出す（PipeWire経由では音が出なかったため、音声サーバーは使わない）。
+#音量はコアがCECでテレビ側を操作する。
 
 #UDEV Gothic（テキスト描画用フォント。aptには無いのでGitHubから入れる）
 #実機用にrootで実行した場合は/var/raspberrypi-tv配下へ、開発用に一般ユーザーで実行した場合はホームへ入れる

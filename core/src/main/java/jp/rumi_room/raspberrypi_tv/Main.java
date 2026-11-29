@@ -22,7 +22,6 @@ import su.rumishistem.rumi_java_logger.SeverityLevel;
 
 public class Main {
 	public final static String ANSI = "\u001B";
-	public final static String PACTL = "/usr/bin/pactl";
 	public final static String ETC_DIR_PATH = "/etc/raspberrypi_tv";
 	public static boolean DEV = false;
 	public static String VERSION = "";
@@ -218,20 +217,6 @@ public class Main {
 			System.exit(1);
 		}
 		ok_println("DRM/KMS OK.");
-
-		//Pipewire-pulse
-		if (Files.exists(Path.of("/usr/bin/pipewire-pulse")) == false) {
-			error_println("Require pipewire-pulse");
-			System.exit(1);
-		}
-		ok_println("Pipewire-pulse OK.");
-
-		//Pipewire-pulse
-		if (Files.exists(Path.of(PACTL)) == false) {
-			error_println("Require pactl");
-			System.exit(1);
-		}
-		ok_println("pactl OK.");
 
 		//etcのディレクトリ
 		if (Files.exists(Path.of(ETC_DIR_PATH)) == false) {
