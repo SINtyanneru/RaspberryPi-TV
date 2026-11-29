@@ -270,18 +270,34 @@
 				text_div.append(adder_div);
 
 				if (item.DOWNLOADED == false && item.LIVE == false && item.ERROR == false) {
+					const step_name_list = ["", "ダウンロード", "変換"];
+					const overall_percent = Math.floor(((item.DOWNLOAD_STEP - 1) * 100 + item.DOWNLOAD_PROGRESS) / item.DOWNLOAD_STEP_COUNT);
+
 					let dl_label = document.createElement("DIV");
 					dl_label.className = "DL_LABEL";
-					dl_label.textContent = `ダウンロード中... ${item.DOWNLOAD_PROGRESS}%`;
+					dl_label.textContent = `ダウンロード中... ステップ ${item.DOWNLOAD_STEP}/${item.DOWNLOAD_STEP_COUNT}`;
 					text_div.append(dl_label);
 
 					let dl_bar = document.createElement("DIV");
 					dl_bar.className = "DL_PROGRESS";
 					let dl_fill = document.createElement("DIV");
 					dl_fill.className = "DL_PROGRESS_FILL";
-					dl_fill.style.width = item.DOWNLOAD_PROGRESS + "%";
+					dl_fill.style.width = overall_percent + "%";
 					dl_bar.append(dl_fill);
 					text_div.append(dl_bar);
+
+					let step_label = document.createElement("DIV");
+					step_label.className = "DL_LABEL";
+					step_label.textContent = `${step_name_list[item.DOWNLOAD_STEP]} ${item.DOWNLOAD_PROGRESS}%`;
+					text_div.append(step_label);
+
+					let step_bar = document.createElement("DIV");
+					step_bar.className = "DL_PROGRESS";
+					let step_fill = document.createElement("DIV");
+					step_fill.className = "DL_PROGRESS_FILL";
+					step_fill.style.width = item.DOWNLOAD_PROGRESS + "%";
+					step_bar.append(step_fill);
+					text_div.append(step_bar);
 				}
 
 				item_div.append(text_div);

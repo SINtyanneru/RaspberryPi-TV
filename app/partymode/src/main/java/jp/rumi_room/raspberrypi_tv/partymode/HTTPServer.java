@@ -61,6 +61,8 @@ public class HTTPServer {
 			queue.put("LIVE", pi.get_live());
 			queue.put("DOWNLOADED", pi.get_downloaded());
 			queue.put("ERROR", pi.get_error());
+			queue.put("DOWNLOAD_STEP", pi.get_download_step());
+			queue.put("DOWNLOAD_STEP_COUNT", pi.get_download_step_count());
 			queue.put("DOWNLOAD_PROGRESS", pi.get_download_progress());
 			queue_list.add(queue);
 		}

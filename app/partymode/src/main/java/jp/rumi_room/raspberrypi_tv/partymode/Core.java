@@ -22,6 +22,8 @@ public class Core {
 	private static Font font;
 	private static UUID download_current_id = null;
 	private static int download_current_percent = 0;
+	private static int download_current_step = 1;
+	private static int download_current_step_count = 2;
 	private static int download_title_scroll = 0;
 	private static String indicate_error_text = null;
 	private static long indicate_error_until = 0;
@@ -98,11 +100,17 @@ public class Core {
 
 				download_current_id = pi.get_id();
 				download_current_percent = 0;
+				download_current_step = 1;
+				download_current_step_count = 2;
 				download_title_scroll = 0;
 				boolean ok = YtDlp.download(pi.get_url(), cache_dir.toFile(), "video", new ArrayList<>(), new YtDlp.ProgressListener() {
 					@Override
-					public void on_progress(int percent) {
+					public void on_progress(int step, int step_count, int percent) {
+						download_current_step = step;
+						download_current_step_count = step_count;
 						download_current_percent = percent;
+						pi.set_download_step(step);
+						pi.set_download_step_count(step_count);
 						pi.set_download_progress(percent);
 						draw_indicate();
 						HTTPServer.broadcast_playqueue();
@@ -203,32 +211,38 @@ public class Core {
 		Indicate.get_g().setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
 		Indicate.get_g().drawImage(thumbnail, 0, 0, thumb_width, thumb_height, null);
 
-		//進捗
-		String text = percent + "%";
+		//進捗(二段:上が全体のステップ、下がそのステップ内の進捗)
+		int step = download_current_step;
+		int step_count = download_current_step_count;
+		int overall_percent = ((step - 1) * 100 + percent) * 100 / (step_count * 100);
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 		FontMetrics metrics = Indicate.get_g().getFontMetrics();
 		int text_slot = metrics.stringWidth("100%") + 10;
 
-		//進捗バー
 		int bar_height = 20;
 		int bar_x = thumb_width + 50;
 		int bar_width = Main.indicate_width - bar_x - 50 - text_slot;
 		int bar_y = Main.indicate_height - bar_height - 10;
+		int overall_bar_y = bar_y - bar_height - 8;
+		int text_x = bar_x + bar_width + 10;
 
-		//進捗バー背景
+		//全体バー
+		Indicate.get_g().setColor(Color.WHITE);
+		Indicate.get_g().fillRect(bar_x, overall_bar_y, bar_width, bar_height);
+		Indicate.get_g().setColor(Color.GREEN);
+		Indicate.get_g().fillRect(bar_x, overall_bar_y, bar_width * overall_percent / 100, bar_height);
+		int overall_text_y = overall_bar_y + (bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
+		Indicate.get_g().setColor(Color.WHITE);
+		Indicate.get_g().drawString(step + "/" + step_count, text_x, overall_text_y);
+
+		//ステップ内バー
 		Indicate.get_g().setColor(Color.WHITE);
 		Indicate.get_g().fillRect(bar_x, bar_y, bar_width, bar_height);
-
-		//進捗バー
-		int progress_width = bar_width * percent / 100;
 		Indicate.get_g().setColor(Color.GREEN);
-		Indicate.get_g().fillRect(bar_x, bar_y, progress_width, bar_height);
-
-		//進捗
-		int text_x = bar_x + bar_width + 10;
+		Indicate.get_g().fillRect(bar_x, bar_y, bar_width * percent / 100, bar_height);
 		int text_y = bar_y + (bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
 		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().drawString(text, text_x, text_y);
+		Indicate.get_g().drawString(percent + "%", text_x, text_y);
 
 		//タイトル
 		String title_text = "Youtube - " + pi.get_title();
