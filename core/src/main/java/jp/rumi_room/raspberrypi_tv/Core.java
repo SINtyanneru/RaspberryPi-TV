@@ -421,23 +421,10 @@ public class Core {
 		return builder;
 	}
 
-	//コンソールの行数・桁数を返す(取れなければnull)。sttyは標準入力の端末を調べるので/dev/tty0を渡す
-	private static int[] console_size() {
-		try {
-			Process process = new ProcessBuilder("stty", "size").redirectInput(new File("/dev/tty0")).start();
-			String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
-			process.waitFor();
-			String[] part_list = out.split("\\s+");
-			if (part_list.length == 2) {
-				return new int[]{Integer.parseInt(part_list[0]), Integer.parseInt(part_list[1])};
-			}
-		} catch (Exception e) {
-		}
-		return null;
-	}
-
 	//アップデート画面のバナーをコンソール上部に表示し、以降の出力をその下でスクロールさせる
 	//(「UPDATEING」の綴りは本人の指定どおり。UPDATINGではない)
+	//中央寄せや画面幅への拡張はせず、左寄せで単純に出す(幅に合わせて引き伸ばすと実機で崩れたため)。
+	//各行はアートの最大幅まで空白で埋めて、赤い帯の右端だけ揃える
 	private static void print_update_banner() {
 		String[] line_list = {"UPDATEING NOW.", "DO NOT POWER OFF!"};
 		List<String[]> art_line_list = new ArrayList<>();
@@ -447,17 +434,6 @@ public class Core {
 			art_line_list.add(art);
 			art_width = Math.max(art_width, art[0].length());
 		}
-
-		int width = art_width;
-		int rows = 999;
-		int[] size = console_size();
-		if (size != null) {
-			rows = size[0];
-			if (size[1] > width) {
-				width = size[1];
-			}
-		}
-		int left_pad = (width - art_width) / 2;
 
 		StringBuilder sb = new StringBuilder();
 		sb.append("\u001B[2J\u001B[H");	//画面クリア+左上へ
@@ -476,20 +452,16 @@ public class Core {
 		}
 		row_list.add("");
 		for (String row : row_list) {
-			StringBuilder line = new StringBuilder();
-			for (int i = 0; i < left_pad; i++) {
-				line.append(' ');
-			}
-			line.append(row);
-			while (line.length() < width) {
+			StringBuilder line = new StringBuilder(row);
+			while (line.length() < art_width) {
 				line.append(' ');
 			}
 			sb.append(line).append("\r\n");
 			banner_height++;
 		}
 		sb.append("\u001B[0m");	//色を戻す(以降のログは通常表示)
-		//バナーの下だけをスクロール領域にして、カーソルをその先頭へ
-		sb.append("\u001B[").append(banner_height + 1).append(";").append(rows).append("r");
+		//バナーの下だけをスクロール領域にして、カーソルをその先頭へ(下端は画面の最後)
+		sb.append("\u001B[").append(banner_height + 1).append(";r");
 		sb.append("\u001B[").append(banner_height + 1).append(";1H");
 		System.out.print(sb.toString());
 		System.out.flush();
