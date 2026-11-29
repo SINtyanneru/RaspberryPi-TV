@@ -14,7 +14,7 @@ sudo apt-get install -y \
 	libcec-dev libp8-platform-dev libudev-dev \
 	openjdk-25-jdk-headless maven \
 	git \
-	ffmpeg python3-pip pipewire-pulse \
+	ffmpeg python3-pip pipewire-pulse pulseaudio-utils \
 	curl unzip fontconfig
 
 #libp8-platform-devとlibudev-devは、libcec.pcのRequiresを
@@ -24,6 +24,7 @@ sudo apt-get install -y \
 #yt-dlpはpartymodeが初回起動時にpipで自動インストールするので、
 #ここではpython3-pipだけを用意する。
 #音声出力はffmpegのpulse出力を使うため、PulseAudio互換サーバーが要る。
+#pulseaudio-utilsはpactl用（コアがCECの音量操作で使う）。pipewire-pulseだけではpactlが入らない。
 
 #UDEV Gothic（テキスト描画用フォント。aptには無いのでGitHubから入れる）
 #実機用にrootで実行した場合は/var/raspberrypi-tv配下へ、開発用に一般ユーザーで実行した場合はホームへ入れる
