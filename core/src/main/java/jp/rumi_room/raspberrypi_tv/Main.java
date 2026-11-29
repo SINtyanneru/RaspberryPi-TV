@@ -129,7 +129,7 @@ public class Main {
 			logger.hijack_std(SeverityLevel.Debug);
 			logger.print(SeverityLevel.Ok, "Initialized RumiJavaLogger");
 		} catch (IOException ex) {
-			ex.printStackTrace();
+			logger.print_exception(ex);
 		}
 
 		//アプリ
@@ -137,7 +137,7 @@ public class Main {
 			App.init();
 			logger.print(SeverityLevel.Ok, "Initialized APP");
 		} catch (Exception ex) {
-			ex.printStackTrace();
+			logger.print_exception(ex);
 			logger.print(SeverityLevel.Error, "APP Initialize Error.");
 		}
 
@@ -150,7 +150,7 @@ public class Main {
 			hdmi_cec.start();
 			logger.print(SeverityLevel.Ok, "Initialized HDMI-CEC");
 		} catch (Exception ex) {
-			ex.printStackTrace();
+			logger.print_exception(ex);
 			logger.print(SeverityLevel.Error, "HDMI-CEC Initialize Error.");
 		}
 
@@ -162,7 +162,7 @@ public class Main {
 				HTTPServer.start();
 				logger.print(SeverityLevel.Ok, "Started HTTP Server.");
 			} catch (Exception ex) {
-				ex.printStackTrace();
+				logger.print_exception(ex);
 				logger.print(SeverityLevel.Error, "HTTP Server Start Error.");
 			}
 			}
@@ -180,14 +180,14 @@ public class Main {
 
 			logger.print(SeverityLevel.Ok, "Initialized Display");
 		} catch (Exception ex) {
-			ex.printStackTrace();
+			logger.print_exception(ex);
 			logger.print(SeverityLevel.Error, "DisplayC Initialize Error.");
 		}
 
 		try {
 			Core.start();
 		} catch (IOException ex) {
-			ex.printStackTrace();
+			logger.print_exception(ex);
 			System.exit(1);
 		}
 	}

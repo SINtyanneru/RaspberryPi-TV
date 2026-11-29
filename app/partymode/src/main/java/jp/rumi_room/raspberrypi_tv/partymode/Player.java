@@ -2,13 +2,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.io.PrintWriter;
-import java.io.StringWriter;
-import java.net.UnixDomainSocketAddress;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.nio.IntBuffer;
-import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -28,7 +21,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import jp.rumi_room.raspberrypi_tv.partymode.Tool.TestPattern;
 import jp.rumi_room.raspberrypi_tv.partymode.Tool.YtDlp;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayerRequest;
@@ -61,48 +53,12 @@ public class Player {
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
-	//音声を遅らせる量(ms)。映像はデコード・変換とフレームバッファー経由の分だけ
-	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる。
-	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
-	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
+	//動画が自然に終わって次の動画へ続く時に入れる間(ms)
+	private final static long NEXT_WAIT_MS = 500;
 
-	//保存済みの音声遅延を読む(無ければ既定値80ms)
-	private static int load_audio_delay_ms() {
-		try {
-			int value = Integer.parseInt(Files.readString(Main.base_dir.resolve("audio_delay_ms.txt")).trim());
-			if (value < 0) {
-				return 0;
-			}
-			if (value > 2000) {
-				return 2000;
-			}
-			return value;
-		} catch (Exception e) {
-			return 80;
-		}
-	}
-
-	public static int get_audio_delay_ms() {
-		return audio_delay_ms.get();
-	}
-
-	//音声の遅延を変更する(保存して、再生中なら現在位置から再生し直して即反映する)
-	public static void set_audio_delay_ms(int value) {
-		if (value < 0) {
-			value = 0;
-		}
-		if (value > 2000) {
-			value = 2000;
-		}
-		audio_delay_ms.set(value);
-		try {
-			Files.writeString(Main.base_dir.resolve("audio_delay_ms.txt"), String.valueOf(value));
-		} catch (Exception e) {
-			//保存できなくても今回の変更は反映する
-		}
-		if (playing_id.get() != null && playing_process.get() != null) {
-			seek_internal(play_position_ms.get());
-		}
+	//音声の出力先を返す(テストトーン側からも使う)
+	static String audio_device() {
+		return AUDIO_DEVICE;
 	}
 
 	//音声の出力先。HDMIのALSAカード名はマシンによって違う(Piはvc4hdmi0、IntelはHDMI等)ので、/proc/asound/cardsから探す
@@ -133,86 +89,12 @@ public class Player {
 		}
 		return "hdmi:CARD=vc4hdmi0,DEV=0";
 	}
-	//テストパターンのテストトーン用ffmpegプロセス
-	private static AtomicReference<Process> tone_process = new AtomicReference<>(null);
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
 	private static AtomicReference<List<Map<String, Object>>> subtitle_list = new AtomicReference<>(new ArrayList<>());
 	private static AtomicInteger subtitle_selected = new AtomicInteger(-1);
 
 	public static boolean is_pause() {
 		return paused.get();
-	}
-
-	//待機中のテストパターン表示
-	private static AtomicBoolean pattern_running = new AtomicBoolean(false);
-	private static Thread pattern_thread = null;
-
-	//何も再生していない間、RCK-2テストパターンを映像フレームバッファへ流し続ける
-	private static void start_pattern() {
-		if (Main.vide_fb == null) {
-			return;
-		}
-		if (pattern_thread != null && pattern_thread.isAlive()) {
-			return;
-		}
-		pattern_running.set(true);
-		pattern_thread = new Thread(new Runnable() {
-			@Override
-			public void run() {
-				run_pattern();
-			}
-		});
-		pattern_thread.start();
-	}
-
-	private static void stop_pattern() {
-		pattern_running.set(false);
-		Thread thread = pattern_thread;
-		if (thread != null) {
-			try {
-				thread.join(1000);
-			} catch (InterruptedException e) {
-			}
-			pattern_thread = null;
-		}
-	}
-
-	private static void run_pattern() {
-		try {
-			int width = Main.screen_width;
-			int height = Main.screen_height;
-			int[] pixel_list = new int[width * height];
-			ByteBuffer frame = ByteBuffer.allocateDirect(width * height * 4);
-			frame.order(ByteOrder.nativeOrder());
-			IntBuffer frame_int = frame.asIntBuffer();
-			SocketChannel channel = SocketChannel.open(UnixDomainSocketAddress.of(Main.vide_fb));
-			try {
-				long start_ms = System.currentTimeMillis();
-				while (pattern_running.get()) {
-					long frame_start_ms = System.currentTimeMillis();
-					double t = (frame_start_ms - start_ms) / 1000.0;
-					TestPattern.draw(pixel_list, width, height, t);
-					frame_int.position(0);
-					frame_int.put(pixel_list);
-					frame.position(0);
-					while (frame.hasRemaining()) {
-						channel.write(frame);
-					}
-					//30fps目安(描画にかかった時間は差し引く)
-					long sleep_ms = 33 - (System.currentTimeMillis() - frame_start_ms);
-					if (sleep_ms > 0) {
-						try {
-							Thread.sleep(sleep_ms);
-						} catch (InterruptedException e) {
-							return;
-						}
-					}
-				}
-			} finally {
-				channel.close();
-			}
-		} catch (Exception ex) {
-		}
 	}
 
 	//再生中のffmpegを終了させる(SIGKILLなので、止まっているプロセスでも即座に落ちる)
@@ -256,7 +138,7 @@ public class Player {
 		if (position_ms < 0) {
 			position_ms = 0;
 		}
-		seek_request_ms.set(position_ms);;
+		seek_request_ms.set(position_ms);
 		kill_playing();
 	}
 
@@ -306,9 +188,15 @@ public class Player {
 
 		try {
 			new ProcessBuilder("kill", "-STOP", String.valueOf(process.pid())).start().waitFor();
-			paused.set(true);;
+			paused.set(true);
 			notify_position();
 		} catch (Exception ex) {
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 
@@ -320,7 +208,7 @@ public class Player {
 		if (process == null) {
 			//何も再生していない時は、テストパターンのテストトーンを出す/止める
 			if (playing_id.get() == null) {
-				toggle_tone();
+				PatternTone.toggle_tone();
 			}
 			return;
 		}
@@ -331,51 +219,19 @@ public class Player {
 			paused.set(false);
 			notify_position();
 		} catch (Exception ex) {
-		}
-	}
-
-	//テストトーン(左500Hz・右600Hzのサイン波、振幅0.5)を出す/止める
-	private static void toggle_tone() {
-		Process process = tone_process.get();
-		if (process != null && process.isAlive()) {
-			stop_tone();
-			return;
-		}
-		try {
-			List<String> command = new ArrayList<>();
-			command.add("ffmpeg");
-			command.add("-f");
-			command.add("lavfi");
-			command.add("-i");
-			command.add("sine=frequency=500");
-			command.add("-f");
-			command.add("lavfi");
-			command.add("-i");
-			command.add("sine=frequency=600");
-			command.add("-filter_complex");
-			command.add("[0:a][1:a]amerge=inputs=2,volume=0.5[a]");
-			command.add("-map");
-			command.add("[a]");
-			command.add("-f");
-			command.add("alsa");
-			command.add(AUDIO_DEVICE);
-			Process tone = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
-			tone_process.set(tone);
-		} catch (Exception ex) {
-		}
-	}
-
-	private static void stop_tone() {
-		Process process = tone_process.getAndSet(null);
-		if (process != null) {
-			process.destroyForcibly();
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 
 	//停止する(再生中を落とし、待ちキューも空にする)
 	public static void stop() {
 		scan_rate.set(0);
-		stop_tone();
+		PatternTone.stop_tone();
 		player_request.set(PlayerRequest.Stop);
 		jump_target_id.set(null);
 		play_wait_queue.clear();
@@ -506,6 +362,12 @@ public class Player {
 			}
 			subtitle_list.set(list);
 		} catch (Exception ex) {
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 		notify_position();
 	}
@@ -542,6 +404,12 @@ public class Player {
 				return (long)(Double.parseDouble(line.trim()) * 1000);
 			}
 		} catch (Exception ex) {
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 		return 0;
 	}
@@ -596,7 +464,7 @@ public class Player {
 
 	public static void main() {
 		//起動直後はまだ何も再生していないので、テストパターンを流しておく
-		start_pattern();
+		PatternTone.start_pattern();
 
 		//スキャン(早送り・巻き戻し)の駆動スレッド。1秒ごとにシークを繰り返して高速に移動する
 		//間隔の間も通常再生で進むぶんを差し引いて、実効が倍率どおりになるようにする
@@ -651,8 +519,34 @@ public class Player {
 		}).start();
 
 		UUID pending_id = null;
+		boolean natural_pending = false;
 		while (true) {
 			try {
+				//自然に終わって次の動画へ続く時だけ、少し間を空けてから始める
+				//(待ちの間に停止やジャンプの操作が来たら、そちらを優先する)
+				if (pending_id != null && natural_pending) {
+					natural_pending = false;
+					long wait_end = System.currentTimeMillis() + NEXT_WAIT_MS;
+					while (System.currentTimeMillis() < wait_end) {
+						if (player_request.get() == PlayerRequest.Stop) {
+							player_request.set(PlayerRequest.None);
+							pending_id = null;
+							break;
+						}
+						UUID jump_id = jump_target_id.getAndSet(null);
+						if (jump_id != null) {
+							play_wait_queue.remove(jump_id);
+							pending_id = jump_id;
+							break;
+						}
+						try {
+							Thread.sleep(50);
+						} catch (InterruptedException e) {
+							break;
+						}
+					}
+				}
+
 				UUID id;
 				if (pending_id != null) {
 					id = pending_id;
@@ -698,20 +592,19 @@ public class Player {
 					play_source = pi.get_url().toString();
 				}
 				final String log_source = play_source;
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "ffmpeg起動: " + log_source);
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "ffmpeg起動: " + log_source));
 
 				//再生が始まるのでテストパターンとテストトーンを止める
-				stop_pattern();
-				stop_tone();
+				PatternTone.stop_pattern();
+				PatternTone.stop_tone();
 
 				//再生状態を公開する(SSEで配信するため)
 				scan_rate.set(0);
-				playing_id.set(pi.get_id());;
-				play_position_ms.set(0);;
-				play_duration_ms.set(probe_duration_ms(pi));;
+				playing_id.set(pi.get_id());
+				play_position_ms.set(0);
+				play_duration_ms.set(probe_duration_ms(pi));
 				notify_position();
 				load_subtitles(pi);
 
@@ -724,59 +617,7 @@ public class Player {
 				int exit_code = 0;
 				long start_offset_ms = 0;
 				while (true) {
-					List<String> command = new ArrayList<>();
-					command.add("ffmpeg");
-					command.add("-progress");
-					command.add("pipe:1");
-					if (start_offset_ms > 0) {
-						//シーク時は入力側に-ssを付けて指定位置から読む
-						command.add("-ss");
-						command.add(String.valueOf(start_offset_ms / 1000.0));
-					}
-					if (pi.get_live()) {
-						//ライブはストリームURLを直接読む(入力自体がリアルタイムなので-reは付けない)
-						for (String input_url : stream_url_list) {
-							command.add("-i");
-							command.add(input_url);
-						}
-					} else {
-						command.add("-re");
-						if (hw_decoder != null) {
-							//映像デコードをハードウェア(v4l2m2m)へ逃がす
-							command.add("-c:v");
-							command.add(hw_decoder);
-						}
-						command.add("-i");
-						command.add(pi.get_file_path().toString());
-					}
-					//映像
-					command.add("-map");
-					command.add("0:v:0");
-					//処理が間に合わない時はフレームを落として音声の時計に追いつく(遅延が溜まらないように)
-					command.add("-fps_mode");
-					command.add("drop");
-					command.add("-vf");
-					//画面と縦横比が違う動画は引き伸ばさず、縮小して中央に配置する(余白は黒)
-					command.add("scale=" + Main.screen_width + ":" + Main.screen_height + ":force_original_aspect_ratio=decrease,pad=" + Main.screen_width + ":" + Main.screen_height + ":(ow-iw)/2:(oh-ih)/2");
-					command.add("-f");
-					command.add("rawvideo");
-					command.add("-pix_fmt");
-					command.add("bgra");
-					command.add("unix://" + Main.vide_fb);
-					//音声(ALSAで直接HDMIへ。音量均一化はダウンロード時に済ませてある)
-					//ライブで映像と音声が別URLの時は、音声は2番目の入力から取る
-					command.add("-map");
-					if (pi.get_live() && stream_url_list.size() >= 2) {
-						command.add("1:a:0");
-					} else {
-						command.add("0:a:0");
-					}
-					//映像側の遅れに合わせて音声を遅らせる
-					command.add("-af");
-					command.add("adelay=" + audio_delay_ms.get());
-					command.add("-f");
-					command.add("alsa");
-					command.add(AUDIO_DEVICE);
+					List<String> command = FfmpegCommand.build(pi, stream_url_list, start_offset_ms, hw_decoder, AUDIO_DEVICE);
 
 					play_position_ms.set(start_offset_ms);
 					notify_position();
@@ -792,7 +633,7 @@ public class Player {
 						if (line.startsWith("out_time_ms=")) {
 							try {
 								//out_time_msは名前に反してマイクロ秒。シーク時は開始位置からの相対値になる
-								play_position_ms.set(start_offset_ms + Long.parseLong(line.substring("out_time_ms=".length()).trim()) / 1000);;
+								play_position_ms.set(start_offset_ms + Long.parseLong(line.substring("out_time_ms=".length()).trim()) / 1000);
 							} catch (Exception ex) {
 							}
 							if (Math.abs(play_position_ms.get() - last_notify_ms) >= 250) {
@@ -833,10 +674,9 @@ public class Player {
 						//失敗した位置から再開する(頭から再生し直すと、再生終了間際の
 						//異常終了で動画全体がリピート再生されたように見えるため)
 						start_offset_ms = play_position_ms.get();
-						Main.send_message(new HashMap<>(){{
-							put("TYPE", "LOG");
-							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
-						}});
+						Main.send_message(Main.message_map(
+							"TYPE", "LOG",
+							"TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます"));
 						continue;
 					}
 					//自然に終わった(キュー上で次があり、ダウンロード済みなら続けて再生する)
@@ -844,6 +684,7 @@ public class Player {
 					if (next.isPresent() && next.get().get_downloaded()) {
 						play_wait_queue.remove(next.get().get_id());
 						pending_id = next.get().get_id();
+						natural_pending = true;
 					}
 					break;
 				}
@@ -856,20 +697,16 @@ public class Player {
 				play_duration_ms.set(0);
 				notify_position();
 				//再生が終わったらテストパターンに戻す(次の再生が始まれば、そのフレームで上書きされる)
-				start_pattern();
+				PatternTone.start_pattern();
 				final int final_exit_code = exit_code;
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "ffmpeg exit code: " + final_exit_code);
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "ffmpeg exit code: " + final_exit_code));
 			} catch (Exception ex) {
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
 				try {
-					Main.send_message(new HashMap<>(){{
-						put("TYPE", "LOG");
-						put("TEXT", string_writer.toString());
-					}});
+					Main.send_message(Main.message_map(
+						"TYPE", "LOG",
+						"TEXT", Main.stack_trace_string(ex)));
 				} catch (Exception ignored) {
 				}
 				continue;

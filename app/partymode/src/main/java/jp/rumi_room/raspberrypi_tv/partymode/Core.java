@@ -3,8 +3,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.File;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.*;
 import java.nio.file.*;
 import java.time.LocalDateTime;
@@ -13,6 +11,7 @@ import java.util.concurrent.*;
 import javax.imageio.ImageIO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.Identicon;
 import jp.rumi_room.raspberrypi_tv.partymode.Tool.YtDlp;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.*;
 
@@ -27,6 +26,8 @@ public class Core {
 	private static int download_title_scroll = 0;
 	private static String indicate_error_text = null;
 	private static long indicate_error_until = 0;
+	//ダウンロード完了後、この時刻までIndicateを消し続ける(完了直後の消去フレームが捨てられた時の保険)
+	private static long indicate_clear_until = 0;
 
 	private static ObservableList<PlayItem> play_queue = new ObservableList<>();
 	private static BlockingQueue<UUID> download_queue = new ArrayBlockingQueue<>(100);
@@ -53,6 +54,11 @@ public class Core {
 					if (download_current_id != null) {
 						download_title_scroll += 2;
 						draw_indicate();
+					} else if (indicate_error_text == null && System.currentTimeMillis() < indicate_clear_until) {
+						//完了直後の消去フレームは直前の進捗フレームとの間隔が短く、
+						//display側のフレームバッファ読み取りで「古いフレーム」として
+						//捨てられることがある。間隔を空けて送り直せば確実に消える
+						clear_indicate();
 					}
 					try {
 						Thread.sleep(33);
@@ -133,11 +139,12 @@ public class Core {
 
 				send_log("再生キューに追加: " + pi.get_title());
 				Player.add_wait_queue(pi.get_id());
+				//完了直後の消去フレームがdisplay側で捨てられても消えるよう、
+				//しばらくスクロール用スレッドから消し続ける
+				indicate_clear_until = System.currentTimeMillis() + 500;
 			} catch (Exception ex) {
 				download_current_id = null;
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
-				send_log(string_writer.toString());
+				send_log(Main.stack_trace_string(ex));
 				show_indicate_error("エラー: " + pi.get_title());
 				pi.set_error(true);
 				HTTPServer.broadcast_playqueue();
@@ -176,10 +183,9 @@ public class Core {
 	//親へLOGを送る(失敗しても本処理は止めない)
 	private static void send_log(String text) {
 		try {
-			Main.send_message(new HashMap<>(){{
-				put("TYPE", "LOG");
-				put("TEXT", text);
-			}});
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", text));
 		} catch (Exception ignored) {
 		}
 	}
@@ -227,12 +233,12 @@ public class Core {
 		int text_x = bar_x + bar_width + 10;
 
 		//ステップ表示(ステップごとの区切り。今のステップまで色が付く。少しづつは増えない)
-		int cell_area_width = bar_width + text_slot;
+		//セル内に文字は入れず、バーの右に母数\子数の分数表記を出す
+		String fraction_text = step_count + "\\" + step;
+		int fraction_slot = metrics.stringWidth(fraction_text) + 10;
+		int cell_area_width = bar_width + text_slot - fraction_slot;
 		int cell_gap = 4;
 		int cell_width = (cell_area_width - cell_gap * (step_count - 1)) / step_count;
-		Indicate.get_g().setFont(font.deriveFont(20.0f));
-		FontMetrics cell_metrics = Indicate.get_g().getFontMetrics();
-		int cell_text_y = overall_bar_y + (step_bar_height - cell_metrics.getHeight()) / 2 + cell_metrics.getAscent();
 		for (int s = 1; s <= step_count; s++) {
 			int cell_x = bar_x + (s - 1) * (cell_width + cell_gap);
 			if (s <= step) {
@@ -241,11 +247,10 @@ public class Core {
 				Indicate.get_g().setColor(Color.WHITE);
 			}
 			Indicate.get_g().fillRect(cell_x, overall_bar_y, cell_width, step_bar_height);
-			String cell_text = s + "ステップ目";
-			int cell_text_x = cell_x + (cell_width - cell_metrics.stringWidth(cell_text)) / 2;
-			Indicate.get_g().setColor(Color.BLACK);
-			Indicate.get_g().drawString(cell_text, cell_text_x, cell_text_y);
 		}
+		Indicate.get_g().setColor(Color.WHITE);
+		int fraction_y = overall_bar_y + (step_bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
+		Indicate.get_g().drawString(fraction_text, bar_x + cell_area_width + 10, fraction_y);
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 
 		//ステップ内バー
@@ -278,12 +283,15 @@ public class Core {
 			Indicate.get_g().drawString(title_text, title_x, title_y);
 		}
 
-		//追加した人のIP
+		//追加した人のIP(左にIPから生成したアイコンを付け、テキストはその分右へずらす)
 		Indicate.get_g().setColor(new Color(200, 200, 200));
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
 		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
-		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x, adder_y);
+		int icon_size = adder_metrics.getHeight();
+		BufferedImage icon = Identicon.generate_icon(pi.get_adder());
+		Indicate.get_g().drawImage(icon, title_x, adder_y - adder_metrics.getAscent(), icon_size, icon_size, null);
+		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x + icon_size + 8, adder_y);
 
 		Indicate.redraw();
 	}
@@ -494,20 +502,9 @@ public class Core {
 		}
 
 		//Youtube
-		String host = url.getHost();
-		if (host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com") || host.equals("music.youtube.com") || host.equals("youtu.be")) {
-			//動画IDが取れるURL(youtu.be、/shorts/、/live/等)は、通常のwatch形式へそろえる
-			//(ショート動画も通常の動画と全く同じ扱いにできる)
-			String normalized_id = get_video_id(url);
-			if (normalized_id == null && host.equals("youtu.be")) {
-				String path = url.getPath();
-				if (path != null && path.length() > 1) {
-					normalized_id = path.substring(1).split("/")[0];
-				}
-			}
-			if (normalized_id != null && normalized_id.isEmpty() == false) {
-				url = URI.create("https://www.youtube.com/watch?v=" + normalized_id);
-			}
+		URI youtube_url = normalize_youtube_url(url);
+		if (youtube_url != null) {
+			url = youtube_url;
 
 			String video_id;
 			String title;
@@ -602,7 +599,28 @@ public class Core {
 		return false;
 	}
 
-	private static String get_video_id(URI uri) {
+	//YouTubeのURLなら、動画IDが取れるものは通常のwatch形式へそろえたURLを返す(YouTubeでなければnull、動画IDが取れなければ元のURLをそのまま返す)
+	static URI normalize_youtube_url(URI url) {
+		String host = url.getHost();
+		if (host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com") || host.equals("music.youtube.com") || host.equals("youtu.be")) {
+			//動画IDが取れるURL(youtu.be、/shorts/、/live/等)は、通常のwatch形式へそろえる
+			//(ショート動画も通常の動画と全く同じ扱いにできる)
+			String normalized_id = get_video_id(url);
+			if (normalized_id == null && host.equals("youtu.be")) {
+				String path = url.getPath();
+				if (path != null && path.length() > 1) {
+					normalized_id = path.substring(1).split("/")[0];
+				}
+			}
+			if (normalized_id != null && normalized_id.isEmpty() == false) {
+				return URI.create("https://www.youtube.com/watch?v=" + normalized_id);
+			}
+			return url;
+		}
+		return null;
+	}
+
+	static String get_video_id(URI uri) {
 		// /shorts/<ID> のようなパス形式
 		String path = uri.getPath();
 		if (path != null) {

@@ -148,6 +148,7 @@ public class HdmiCec {
 		try {
 			this.out.close();
 		} catch (IOException e) {
+			Main.logger.print_exception(e);
 		}
 		this.process.destroy();
 		this.process = null;

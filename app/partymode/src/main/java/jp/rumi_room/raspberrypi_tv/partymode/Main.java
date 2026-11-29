@@ -1,6 +1,8 @@
 package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -41,9 +43,8 @@ public class Main {
 			System.exit(1);
 		}
 
-		send_message(new HashMap<>(){{
-			put("TYPE", "READY");
-		}});
+		send_message(message_map(
+			"TYPE", "READY"));
 
 		new Thread(new Runnable() {
 			@Override
@@ -65,22 +66,19 @@ public class Main {
 
 		fb_cdl.await();
 
-		send_message(new HashMap<>(){{
-			put("TYPE", "LOG");
-			put("TEXT", "フレームバッファ準備完了");
-		}});
+		send_message(message_map(
+			"TYPE", "LOG",
+			"TEXT", "フレームバッファ準備完了"));
 
 		HTTPServer.await();
 
-		send_message(new HashMap<>(){{
-			put("TYPE", "LOG");
-			put("TEXT", "初期化完了しました");
-		}});
+		send_message(message_map(
+			"TYPE", "LOG",
+			"TEXT", "初期化完了しました"));
 
-		send_message(new HashMap<>(){{
-			put("TYPE", "WEBPAGE");
-			put("PORT", 81);
-		}});
+		send_message(message_map(
+			"TYPE", "WEBPAGE",
+			"PORT", 81));
 
 		Core.main();
 	}
@@ -105,36 +103,33 @@ public class Main {
 					screen_width = (int)message.get("WIDTH");
 					screen_height = (int)message.get("HEIGHT");
 
-					send_message(new HashMap<>(){{
-						put("TYPE", "NEW_FB");
-						put("X", 0L);
-						put("Y", 0L);
-						put("W", (long)screen_width);
-						put("H", (long)screen_height);
-						put("ALPHA", false);
-					}});
+					send_message(message_map(
+						"TYPE", "NEW_FB",
+						"X", 0L,
+						"Y", 0L,
+						"W", (long)screen_width,
+						"H", (long)screen_height,
+						"ALPHA", false));
 
 					indicate_width = screen_width / 2;
 					indicate_height = screen_height / 5;
 
-					send_message(new HashMap<>(){{
-						put("TYPE", "NEW_FB");
-						put("X", 0L);
-						put("Y", 0L);
-						put("W", (long)indicate_width);
-						put("H", (long)indicate_height);
-						put("ALPHA", true);
-					}});
+					send_message(message_map(
+						"TYPE", "NEW_FB",
+						"X", 0L,
+						"Y", 0L,
+						"W", (long)indicate_width,
+						"H", (long)indicate_height,
+						"ALPHA", true));
 
 					//字幕用(全画面・映像の上に重ねる)
-					send_message(new HashMap<>(){{
-						put("TYPE", "NEW_FB");
-						put("X", 0L);
-						put("Y", 0L);
-						put("W", (long)screen_width);
-						put("H", (long)screen_height);
-						put("ALPHA", true);
-					}});
+					send_message(message_map(
+						"TYPE", "NEW_FB",
+						"X", 0L,
+						"Y", 0L,
+						"W", (long)screen_width,
+						"H", (long)screen_height,
+						"ALPHA", true));
 					break;
 				}
 
@@ -188,6 +183,22 @@ public class Main {
 				}
 			}
 		}
+	}
+
+	//例外のスタックトレースを文字列にする(ログ送信用)
+	public static String stack_trace_string(Exception ex) {
+		StringWriter string_writer = new StringWriter();
+		ex.printStackTrace(new PrintWriter(string_writer));
+		return string_writer.toString();
+	}
+
+	//キーと値を交互に並べてメッセージのMapを作る(書いた順序を保つLinkedHashMapを使う)
+	public static Map<String, Object> message_map(Object... key_value_list) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		for (int i = 0; i + 1 < key_value_list.length; i += 2) {
+			map.put((String) key_value_list[i], key_value_list[i + 1]);
+		}
+		return map;
 	}
 
 	public static void send_message(Map<String, Object> message) throws IOException {

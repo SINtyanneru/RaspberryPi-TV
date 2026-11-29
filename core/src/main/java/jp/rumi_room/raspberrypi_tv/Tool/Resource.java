@@ -22,7 +22,7 @@ public class Resource {
 		try {
 			return Optional.of(in.readAllBytes());
 		} catch (IOException ex) {
-			ex.printStackTrace();
+			Main.logger.print_exception(ex);
 			return Optional.empty();
 		}
 	}

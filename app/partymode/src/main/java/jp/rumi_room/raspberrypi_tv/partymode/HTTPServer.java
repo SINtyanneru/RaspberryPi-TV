@@ -2,8 +2,6 @@ package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.net.InetAddress;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -28,6 +26,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import io.javalin.http.*;
 import io.javalin.http.sse.SseClient;
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.Identicon;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.ObservableList;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItemType;
@@ -88,6 +87,12 @@ public class HTTPServer {
 		try {
 			client.sendEvent("playqueue", build_queue_json());
 		} catch (Exception ex) {
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 
@@ -103,14 +108,10 @@ public class HTTPServer {
 			start_server();
 		} catch (Exception ex) {
 			//起動失敗してもawaitで永久に止まらないようにする(ウェブページだけ死んで、本体は動く)
-			ex.printStackTrace();
 			try {
-				StringWriter string_writer = new StringWriter();
-				ex.printStackTrace(new PrintWriter(string_writer));
-				Main.send_message(new HashMap<>(){{
-					put("TYPE", "LOG");
-					put("TEXT", "HTTPServer起動失敗: " + string_writer.toString());
-				}});
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", "HTTPServer起動失敗: " + Main.stack_trace_string(ex)));
 			} catch (Exception ignored) {
 			}
 		} finally {
@@ -149,9 +150,7 @@ public class HTTPServer {
 					Map<String, Object> error_result = new HashMap<>();
 					error_result.put("STATUS", false);
 
-					StringWriter string_writer = new StringWriter();
-					ex.printStackTrace(new PrintWriter(string_writer));
-					error_result.put("EX", string_writer.toString());
+					error_result.put("EX", Main.stack_trace_string(ex));
 
 					ctx.status(500);
 					ctx.result(OM.writeValueAsString(error_result));
@@ -183,6 +182,34 @@ public class HTTPServer {
 				ByteArrayOutputStream baos = new ByteArrayOutputStream();
 				ImageIO.write(image, "jpg", baos);
 				ctx.contentType("image/jpeg");
+				ctx.result(baos.toByteArray());
+			}
+		});
+
+		app.get("/api/queue/{id}/identicon", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				String id = ctx.pathParam("id");
+				UUID uuid;
+				try {
+					uuid = UUID.fromString(id);
+				} catch (IllegalArgumentException ex) {
+					ctx.status(400);
+					ctx.result("{\"STATUS\": false}");
+					return;
+				}
+
+				Optional<PlayItem> pi = Core.get_playitem_from_id(uuid);
+				if (pi.isEmpty()) {
+					ctx.status(404);
+					ctx.result("{\"STATUS\": false}");
+					return;
+				}
+
+				BufferedImage image = Identicon.generate_icon(pi.get().get_adder());
+				ByteArrayOutputStream baos = new ByteArrayOutputStream();
+				ImageIO.write(image, "png", baos);
+				ctx.contentType("image/png");
 				ctx.result(baos.toByteArray());
 			}
 		});
@@ -311,9 +338,7 @@ public class HTTPServer {
 					Map<String, Object> error_result = new HashMap<>();
 					error_result.put("STATUS", false);
 
-					StringWriter string_writer = new StringWriter();
-					ex.printStackTrace(new PrintWriter(string_writer));
-					error_result.put("EX", string_writer.toString());
+					error_result.put("EX", Main.stack_trace_string(ex));
 
 					ctx.status(500);
 					ctx.result(OM.writeValueAsString(error_result));
@@ -335,31 +360,6 @@ public class HTTPServer {
 				Player.seek(root.get("position_ms").asLong());
 				ctx.status(200);
 				ctx.result("{\"STATUS\": true}");
-			}
-		});
-
-		app.get("/api/audio_delay", new Handler() {
-			@Override
-			public void handle(Context ctx) throws Exception {
-				ctx.status(200);
-				ctx.result("{\"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
-			}
-		});
-
-		app.post("/api/audio_delay", new Handler() {
-			@Override
-			public void handle(Context ctx) throws Exception {
-				JsonNode root;
-				try {
-					root = OM.readTree(ctx.body());
-				} catch (JsonProcessingException e) {
-					ctx.status(400);
-					return;
-				}
-
-				Player.set_audio_delay_ms(root.get("DELAY_MS").asInt());
-				ctx.status(200);
-				ctx.result("{\"STATUS\": true, \"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
 			}
 		});
 

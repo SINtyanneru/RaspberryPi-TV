@@ -51,9 +51,39 @@
 			}
 
 			.NOW_PLAYING{
+				display: flex;
+				align-items: center;
+				gap: 8px;
 				font-weight: bold;
 
 				margin: 8px 0;
+			}
+
+			.NOW_PLAYING .TITLE_SCROLL{
+				min-width: 0;
+			}
+
+			/*タイトルを1行に固定するための枠(はみ出しは隠す)*/
+			.TITLE_SCROLL{
+				overflow: hidden;
+				white-space: nowrap;
+			}
+
+			.TITLE_INNER{
+				display: inline-block;
+				white-space: nowrap;
+			}
+
+			/*はみ出すタイトルをテロップで横スクロールさせる*/
+			.TITLE_INNER.telop{
+				animation-name: telop_move;
+				animation-timing-function: linear;
+				animation-iteration-count: infinite;
+			}
+
+			@keyframes telop_move{
+				0%, 20% { transform: translateX(0); }
+				80%, 100% { transform: translateX(var(--telop-shift, 0px)); }
 			}
 
 			.LIVE_BADGE{
@@ -121,6 +151,15 @@
 				border-bottom: solid 1px var(--border-color);
 				border-radius: 5px;
 			}
+			.QUEUE_ITEM > DIV {
+				min-width: 0;
+			}
+			/*キューアイテム左側のボタン列(上から↑・削除・↓)*/
+			.QUEUE_BUTTONS {
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+			}
 			.QUEUE_ITEM IMG {
 				width: 160px;
 				height: 90px;
@@ -180,11 +219,10 @@
 					height: auto;
 					aspect-ratio: 16 / 9;
 				}
-				.QUEUE_ITEM > DIV:last-child{
-					display: flex;
-					gap: 8px;
+				.QUEUE_BUTTONS{
+					flex-direction: row;
 				}
-				.QUEUE_ITEM > DIV:last-child BUTTON{
+				.QUEUE_BUTTONS BUTTON{
 					flex: 1;
 				}
 			}
@@ -197,7 +235,7 @@
 				<DIV>
 					<BUTTON onclick="open_add_dialog()">URLを追加</BUTTON>
 				</DIV>
-				<DIV CLASS="NOW_PLAYING"><SPAN ID="NOW_PLAYING"></SPAN> <SPAN ID="NOW_LIVE" CLASS="LIVE_BADGE" STYLE="display: none">LIVE</SPAN></DIV>
+				<DIV CLASS="NOW_PLAYING"><SPAN CLASS="TITLE_SCROLL" ID="NOW_PLAYING_SCROLL"><SPAN CLASS="TITLE_INNER" ID="NOW_PLAYING"></SPAN></SPAN><SPAN ID="NOW_LIVE" CLASS="LIVE_BADGE" STYLE="display: none">LIVE</SPAN></DIV>
 				<DIV CLASS="SEEK_ROW">
 					<INPUT TYPE="range" ID="SEEK" MIN="0" MAX="0" VALUE="0" STEP="1000">
 					<SPAN ID="POSITION">0:00</SPAN> / <SPAN ID="DURATION">0:00</SPAN>
@@ -213,9 +251,6 @@
 				</DIV>
 				<DIV>
 					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
-				</DIV>
-				<DIV>
-					音声の遅延: <BUTTON onclick="change_audio_delay(-20)">-20ms</BUTTON> <SPAN ID="AUDIO_DELAY">-</SPAN> <BUTTON onclick="change_audio_delay(20)">+20ms</BUTTON>
 				</DIV>
 			</DIV>
 			<DIV CLASS="PLATE">
@@ -252,6 +287,28 @@
 		let drag_id = null;
 		let drag_index = -1;
 		let subtitle_key = "";
+		let now_playing_title = null;
+
+		//タイトルが枠からはみ出す場合だけ、テロップで横スクロールさせる
+		//(キューの再描画で要素が作り直されても、開始時刻を覚えておいて位相を合わせる)
+		const telop_start_map = {};
+		function setup_telop(outer, inner, key) {
+			const overflow = inner.scrollWidth - outer.clientWidth;
+			if (overflow <= 0) {
+				inner.classList.remove("telop");
+				delete telop_start_map[key];
+				return;
+			}
+			const duration = overflow / 50 + 4;
+			if (telop_start_map[key] == null) {
+				telop_start_map[key] = performance.now();
+			}
+			const elapsed = (performance.now() - telop_start_map[key]) / 1000;
+			inner.style.setProperty("--telop-shift", "-" + overflow + "px");
+			inner.style.animationDuration = duration + "s";
+			inner.style.animationDelay = "-" + (elapsed % duration) + "s";
+			inner.classList.add("telop");
+		}
 
 		//SSEで届いたキューの一覧を描画する(表示は上が最新・下が古い)
 		function render_queue(result) {
@@ -278,14 +335,18 @@
 				let text_div = document.createElement("DIV");
 
 				let title_div = document.createElement("DIV");
+				title_div.className = "TITLE_SCROLL";
+				let title_inner = document.createElement("SPAN");
+				title_inner.className = "TITLE_INNER";
 				if (item.LIVE) {
 					let live_badge = document.createElement("SPAN");
 					live_badge.className = "LIVE_BADGE";
 					live_badge.textContent = "LIVE";
-					title_div.append(live_badge);
-					title_div.append(document.createTextNode(" "));
+					title_inner.append(live_badge);
+					title_inner.append(document.createTextNode(" "));
 				}
-				title_div.append(document.createTextNode(item.CONTENTS_TITLE));
+				title_inner.append(document.createTextNode(item.CONTENTS_TITLE));
+				title_div.append(title_inner);
 				text_div.append(title_div);
 
 				let author_div = document.createElement("DIV");
@@ -293,7 +354,14 @@
 				text_div.append(author_div);
 
 				let adder_div = document.createElement("DIV");
-				adder_div.textContent = item.ADDER;
+				let adder_icon = document.createElement("IMG");
+				adder_icon.src = `/api/queue/${item.ID}/identicon`;
+				adder_icon.style.width = "1em";
+				adder_icon.style.height = "1em";
+				adder_icon.style.verticalAlign = "middle";
+				adder_icon.style.marginRight = "4px";
+				adder_div.append(adder_icon);
+				adder_div.append(document.createTextNode(item.ADDER));
 				text_div.append(adder_div);
 
 				if (item.DOWNLOADED == false && item.LIVE == false && item.ERROR == false) {
@@ -334,7 +402,9 @@
 
 				item_div.append(text_div);
 
+				//ボタンはアイテムの左側に、上から↑・削除・↓の順で縦に並べる
 				let button_div = document.createElement("DIV");
+				button_div.className = "QUEUE_BUTTONS";
 
 				//画面の上はキューの後方、下は前方にあたる
 				let up_button = document.createElement("BUTTON");
@@ -344,13 +414,6 @@
 				};
 				button_div.append(up_button);
 
-				let down_button = document.createElement("BUTTON");
-				down_button.textContent = "↓";
-				down_button.onclick = function() {
-					queue_move(item.ID, queue_index - 1);
-				};
-				button_div.append(down_button);
-
 				let delete_button = document.createElement("BUTTON");
 				delete_button.textContent = "削除";
 				delete_button.onclick = function() {
@@ -358,7 +421,14 @@
 				};
 				button_div.append(delete_button);
 
-				item_div.append(button_div);
+				let down_button = document.createElement("BUTTON");
+				down_button.textContent = "↓";
+				down_button.onclick = function() {
+					queue_move(item.ID, queue_index - 1);
+				};
+				button_div.append(down_button);
+
+				item_div.prepend(button_div);
 
 				item_div.addEventListener("dragstart", function(event) {
 					drag_id = item.ID;
@@ -404,6 +474,7 @@
 				});
 
 				queue_list.append(item_div);
+				setup_telop(title_div, title_inner, "queue:" + item.ID);
 			}
 
 			update_playing_mark();
@@ -450,13 +521,16 @@
 			seeking = false;
 		});
 
-		load_audio_delay();
-
 		const source = new EventSource("/api/sse");
 
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
-			document.getElementById("NOW_PLAYING").textContent = data.playing ? data.title : "";
+			const title = data.playing ? data.title : "";
+			document.getElementById("NOW_PLAYING").textContent = title;
+			if (title != now_playing_title) {
+				now_playing_title = title;
+				setup_telop(document.getElementById("NOW_PLAYING_SCROLL"), document.getElementById("NOW_PLAYING"), "now_playing:" + title);
+			}
 			document.getElementById("NOW_LIVE").style.display = data.live ? "" : "none";
 			const new_playing_index = data.playing ? data.index : -1;
 			if (new_playing_index != playing_index) {
@@ -480,31 +554,6 @@
 			await fetch("/api/" + name, {
 				method: "POST"
 			});
-		}
-
-		let audio_delay_ms = 0;
-
-		//音声の遅延を読み込む
-		async function load_audio_delay() {
-			const res = await fetch("/api/audio_delay");
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
-		}
-
-		//音声の遅延を変更する(再生中はその場で反映される)
-		async function change_audio_delay(delta) {
-			const res = await fetch("/api/audio_delay", {
-				method: "POST",
-				body: JSON.stringify(
-					{
-						"DELAY_MS": audio_delay_ms + delta
-					}
-				)
-			});
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
 		}
 
 		//キューの編集(結果はSSEのplayqueueで反映される)

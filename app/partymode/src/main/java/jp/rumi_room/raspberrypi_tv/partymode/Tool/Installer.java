@@ -77,10 +77,9 @@ public class Installer {
 
 	public static void install() throws Exception {
 		if (!is_installed("yt-dlp", "--version")) {
-			Main.send_message(new HashMap<>(){{
-				put("TYPE", "LOG");
-				put("TEXT", "pip経由でyt-dlpをインストール中...");
-			}});
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", "pip経由でyt-dlpをインストール中..."));
 
 			run_install("python3", "-m", "pip", "install", "--break-system-packages", "yt-dlp");
 		}
@@ -93,10 +92,9 @@ public class Installer {
 
 			// run_install("sudo", "apt-get", "install", "-y", "ffmpeg");
 
-			Main.send_message(new HashMap<>(){{
-				put("TYPE", "LOG");
-				put("TEXT", "ffmpegが見つかりません");
-			}});
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", "ffmpegが見つかりません"));
 
 			System.exit(1);
 		}
@@ -111,10 +109,9 @@ public class Installer {
 				}
 			}
 		} catch (Exception e) {
-			Main.send_message(new HashMap<>(){{
-				put("TYPE", "LOG");
-				put("TEXT", "yt-dlpのバージョン確認に失敗しました");
-			}});
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", "yt-dlpのバージョン確認に失敗しました"));
 		}
 	}
 }

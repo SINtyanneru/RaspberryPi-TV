@@ -10,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -111,11 +112,10 @@ public class App {
 						if (mode.equals("READY")) {
 							starting_text.delete();
 
-							send_message(new HashMap<>(){{
-								put("TYPE", "READY");
-								put("WIDTH", Main.display.get_width());
-								put("HEIGHT", Main.display.get_height());
-							}});
+							send_message(message_map(
+								"TYPE", "READY",
+								"WIDTH", Main.display.get_width(),
+								"HEIGHT", Main.display.get_height()));
 							continue;
 						}
 
@@ -134,10 +134,9 @@ public class App {
 								DisplayFramebuffer fb = Main.display.create_object(fb_object);
 								fb_list.add(fb);
 
-								send_message(new HashMap<>(){{
-									put("TYPE", "NEW_FB");
-									put("PATH", fb.get_socket_path());
-								}});
+								send_message(message_map(
+									"TYPE", "NEW_FB",
+									"PATH", fb.get_socket_path()));
 								break;
 							}
 
@@ -160,7 +159,7 @@ public class App {
 						try {
 							fb.delete();
 						} catch (IOException e) {
-							e.printStackTrace();
+							Main.logger.print_exception(e);
 						}
 					}
 					fb_list.clear();
@@ -170,23 +169,30 @@ public class App {
 
 					Core.end_app();
 				} catch (Exception ex) {
-					ex.printStackTrace();
+					Main.logger.print_exception(ex);
 				}
 			}
 		}).start();
 	}
 
 	public static void send_exit() throws IOException {
-		send_message(new HashMap<>(){{
-			put("TYPE", "EXIT");
-		}});
+		send_message(message_map(
+			"TYPE", "EXIT"));
 	}
 
 	public static void send_key(byte keycode) throws IOException {
-		send_message(new HashMap<>(){{
-			put("TYPE", "EVENT_KEY");
-			put("KEYCODE", (int)keycode);
-		}});
+		send_message(message_map(
+			"TYPE", "EVENT_KEY",
+			"KEYCODE", (int)keycode));
+	}
+
+	//キーと値を交互に並べてメッセージのMapを作る(書いた順序を保つLinkedHashMapを使う)
+	private static Map<String, Object> message_map(Object... key_value_list) {
+		Map<String, Object> map = new LinkedHashMap<>();
+		for (int i = 0; i + 1 < key_value_list.length; i += 2) {
+			map.put((String) key_value_list[i], key_value_list[i + 1]);
+		}
+		return map;
 	}
 
 	private static void send_message(Map<String, Object> message) throws IOException{
