@@ -498,7 +498,10 @@ static int plane_commit(struct backend_plane *plane, uint32_t fb_id) {
 	}
 	int result = drmModeAtomicCommit(data->fd, req, DRM_MODE_ATOMIC_NONBLOCK, NULL);
 	if (result != 0) {
-		fprintf(stderr, "rtv-display: plane atomic commit failed: %s\n", strerror(errno));
+		//EBUSYは前のフリップが垂直帰線待ちなだけで頻発するので、ログには出さない(呼び出し側でフレームを捨てて対処する)
+		if (result != -EBUSY) {
+			fprintf(stderr, "rtv-display: plane atomic commit failed: %s\n", strerror(errno));
+		}
 	} else {
 		plane->current_fb = fb_id;
 	}

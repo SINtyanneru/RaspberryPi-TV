@@ -1215,8 +1215,11 @@ static int framebuffer_client_callback(int fd, uint32_t mask, void *data) {
 							object->frame_front + row * object->src_width * 4,
 							(size_t)object->src_width * 4);
 					}
-					if (backend_plane_flip(object->server->backend, object->plane, dst) == 0) {
+					int flip_result = backend_plane_flip(object->server->backend, object->plane, dst);
+					if (flip_result == 0) {
 						object->plane_next ^= 1;
+					} else if (flip_result == -EBUSY || flip_result == -EAGAIN) {
+						//前のフリップがまだ垂直帰線待ちなだけ。一時的な失敗なのでプレーンは維持し、このフレームは捨てる
 					} else {
 						fprintf(stderr, "rtv-display: framebuffer %llu: plane flip failed; falling back to software rendering\n", (unsigned long long)object->id);
 						backend_destroy_plane(object->server->backend, object->plane);
@@ -1343,11 +1346,14 @@ static int framebuffer_setup(struct server *server, struct display_object *objec
 				object->plane_next = 0;
 			}
 		}
-		if (object->plane != NULL &&
-			backend_plane_set_geometry(server->backend, object->plane,
-				(int)object->x, (int)object->y, (int)object->width, (int)object->height) != 0) {
-			backend_destroy_plane(server->backend, object->plane);
-			object->plane = NULL;
+		if (object->plane != NULL) {
+			int geometry_result = backend_plane_set_geometry(server->backend, object->plane,
+				(int)object->x, (int)object->y, (int)object->width, (int)object->height);
+			//フリップ待ち(EBUSY)なら、位置と大きさは次のフリップのコミットで反映されるのでプレーンは維持する
+			if (geometry_result != 0 && geometry_result != -EBUSY && geometry_result != -EAGAIN) {
+				backend_destroy_plane(server->backend, object->plane);
+				object->plane = NULL;
+			}
 		}
 	}
 	return 1;
@@ -1476,7 +1482,11 @@ static void refresh_framebuffer_layers(struct server *server) {
 		if (target->plane_layer == layer) {
 			continue;
 		}
-		if (backend_plane_set_layer(server->backend, target->plane, layer) != 0) {
+		int layer_result = backend_plane_set_layer(server->backend, target->plane, layer);
+		if (layer_result == -EBUSY || layer_result == -EAGAIN) {
+			//フリップ待ちでコミットできなかっただけ。zposは次のフリップのコミットで反映されるので、プレーンは維持する
+			target->plane_layer = layer;
+		} else if (layer_result != 0) {
 			fprintf(stderr, "rtv-display: framebuffer %llu: cannot set plane layer %d; falling back to software rendering\n",
 				(unsigned long long)target->id, layer);
 			backend_destroy_plane(server->backend, target->plane);
@@ -1524,8 +1534,12 @@ static void refresh_framebuffer_layers(struct server *server) {
 			}
 		}
 	}
+	int top_layer_result = 0;
+	if (server->top_canvas != NULL) {
+		top_layer_result = backend_plane_set_layer(server->backend, server->top_canvas, final_count);
+	}
 	if (server->top_canvas == NULL ||
-		backend_plane_set_layer(server->backend, server->top_canvas, final_count) != 0) {
+		(top_layer_result != 0 && top_layer_result != -EBUSY && top_layer_result != -EAGAIN)) {
 		//上位キャンバスを用意できなければ分割描画はできない。
 		//全プレーンを手放してソフトウェア描画へ落とす
 		fprintf(stderr, "rtv-display: top canvas unavailable; falling back to software rendering\n");
