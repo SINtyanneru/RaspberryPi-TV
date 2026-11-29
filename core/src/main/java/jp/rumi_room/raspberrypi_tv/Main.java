@@ -26,8 +26,8 @@ public class Main {
 	public final static String ETC_DIR_PATH = "/etc/raspberrypi_tv";
 	public static boolean DEV = false;
 	public static String VERSION = "";
-	public static String DISPLAY_PATH = "//TODO: kake";
-	public static String HDMI_CEC_PATH = "//TODO: kake";
+	public static String DISPLAY_PATH = "./rtv-display";
+	public static String HDMI_CEC_PATH = "./rtv-cec";
 
 	public static HttpClient ajax = HttpClient.newHttpClient();
 	public static RumiJavaLogger logger;
@@ -61,8 +61,6 @@ public class Main {
 			Files.createDirectories(base_dir);
 		} else {
 			base_dir = Path.of(System.getProperty("user.home"));
-			DISPLAY_PATH = "./rtv-display";
-			HDMI_CEC_PATH = "./rtv-cec";
 		}
 
 		//バージョンを取得
