@@ -278,9 +278,98 @@ public class YtDlp {
 		}
 	}
 
-	//音量を-14 LUFSへ均一化する。loudnormで計測→計測値を使って適用の2パス。
+	//音量を-14 LUFSへ均一化する。
+	//まずebur128で高速に計測し、固定ゲインだけで済む場合はvolumeで適用する
+	//(loudnormの線形モードと等価で、192kHzへのアップサンプルが無いぶん速い。
+	//音声の正規化にはハードウェア支援が無いため、この経路で肩代わりする)。
+	//ピークが上限を超える場合だけ、従来のloudnorm 2パスへ落とす。
 	//映像と字幕はそのままコピーし、音声だけ再エンコードする
 	private static void normalize_loudness(File file, ProgressListener listener, int[] last_progress) throws Exception {
+		double[] measure = measure_ebur128(file, listener, last_progress);
+		if (measure != null) {
+			double gain = -14.0 - measure[0];
+			if (measure[1] + gain <= -1.0) {
+				if (Math.abs(gain) < 0.5) {
+					//既にほぼ目標どおりなので、再エンコード自体を省く
+					return;
+				}
+				try {
+					apply_gain(file, gain, listener, last_progress);
+					return;
+				} catch (Exception ex) {
+					//固定ゲイン適用に失敗したら、loudnormの経路でやり直す
+					System.err.println("固定ゲインでの均一化に失敗(loudnormへ切り替える): " + ex);
+				}
+			}
+		}
+		normalize_loudness_loudnorm(file, listener, last_progress);
+	}
+
+	//ebur128で統合ラウドネスとトゥルーピークを計測する。取れなければnull。
+	//戻り値は{統合ラウドネス(LUFS), トゥルーピーク(dBFS)}
+	private static double[] measure_ebur128(File file, ProgressListener listener, int[] last_progress) {
+		try {
+			List<String> command = new ArrayList<>();
+			command.add("ffmpeg");
+			command.add("-hide_banner");
+			command.add("-i");
+			command.add(file.getPath());
+			command.add("-map");
+			command.add("0:a:0");
+			command.add("-af");
+			command.add("ebur128=peak=true");
+			command.add("-f");
+			command.add("null");
+			command.add("-");
+			String output = run_ffmpeg(command, listener, last_progress, 2, 0, 50);
+			//末尾の集計から読む(途中経過にも似た文字列があるため、最後の出現位置から探す)
+			int summary = output.lastIndexOf("Integrated loudness:");
+			if (summary < 0) {
+				return null;
+			}
+			String tail = output.substring(summary);
+			Matcher i_matcher = Pattern.compile("I:\\s+(-?[0-9.]+) LUFS").matcher(tail);
+			Matcher peak_matcher = Pattern.compile("Peak:\\s+(-?[0-9.]+) dBFS").matcher(tail);
+			if (i_matcher.find() == false || peak_matcher.find() == false) {
+				return null;
+			}
+			return new double[]{Double.parseDouble(i_matcher.group(1)), Double.parseDouble(peak_matcher.group(1))};
+		} catch (Exception ex) {
+			return null;
+		}
+	}
+
+	//固定ゲインだけで均一化する(ピークが上限を超えないことが分かっている場合)
+	private static void apply_gain(File file, double gain, ProgressListener listener, int[] last_progress) throws Exception {
+		File tmp_file = new File(file.getParentFile(), file.getName().replace(".mkv", ".loud.mkv"));
+		List<String> command = new ArrayList<>();
+		command.add("ffmpeg");
+		command.add("-hide_banner");
+		command.add("-y");
+		command.add("-i");
+		command.add(file.getPath());
+		command.add("-map");
+		command.add("0");
+		command.add("-c");
+		command.add("copy");
+		command.add("-c:a");
+		command.add("libopus");
+		command.add("-b:a");
+		command.add("192k");
+		command.add("-af");
+		command.add("volume=" + String.format(java.util.Locale.ROOT, "%.2f", gain) + "dB");
+		command.add(tmp_file.getPath());
+		try {
+			run_ffmpeg(command, listener, last_progress, 2, 50, 50);
+		} catch (Exception ex) {
+			tmp_file.delete();
+			throw ex;
+		}
+		Files.move(tmp_file.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+	}
+
+	//音量を-14 LUFSへ均一化する。loudnormで計測→計測値を使って適用の2パス。
+	private static void normalize_loudness_loudnorm(File file, ProgressListener listener, int[] last_progress) throws Exception {
 		List<String> measure_command = new ArrayList<>();
 		measure_command.add("ffmpeg");
 		measure_command.add("-hide_banner");
