@@ -1,5 +1,6 @@
 package jp.rumi_room.raspberrypi_tv;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.Inet4Address;
@@ -72,9 +73,9 @@ public class Core {
 	private final static long TOPMENU_CATEGORY_PITCH = 280;	//カテゴリ同士の間隔
 	private final static long TOPMENU_ITEM_PITCH = 76;		//アイテム同士の間隔
 	private final static long TOPMENU_Z = 10000;	//常に最前面に出すためのZ位置（サイドメニューよりは下）
-	private static int topmenu_select_col = 1;
+	private static int topmenu_select_col = 2;	//既定は「アプリ」
 	private static int topmenu_select_row = 0;
-	private static double topmenu_disp_col = 1;	//表示上の列位置（アニメーション用、小数、初期値はtopmenu_select_colと揃える）
+	private static double topmenu_disp_col = 2;	//表示上の列位置（アニメーション用、小数、初期値はtopmenu_select_colと揃える）
 	private static double topmenu_disp_row = 0;
 	private static double topmenu_from_col = 1;
 	private static double topmenu_from_row = 0;
@@ -313,10 +314,13 @@ public class Core {
 		} catch (Exception e) {
 		}
 
+		//コンソールの一番上にバナーを固定表示し、以降のログはその下に流す
+		print_update_banner();
+
 		//rootで実行する前提なので、そのままapt-getを呼ぶ
 		try {
 			System.out.println("apt-get upgrade -U -y を実行します...");
-			Process process = new ProcessBuilder("apt-get", "upgrade", "-U", "-y").inheritIO().start();
+			Process process = update_process("apt-get", "upgrade", "-U", "-y").start();
 			int exit_code = process.waitFor();
 			System.out.println("apt-get upgrade 終了: exit=" + exit_code);
 		} catch (Exception e) {
@@ -329,7 +333,7 @@ public class Core {
 			Path install_depend_path = repo_dir.resolve("install_depend.sh");
 			if (Files.exists(install_depend_path)) {
 				System.out.println("install_depend.sh を実行します...");
-				Process process = new ProcessBuilder("bash", install_depend_path.toString()).inheritIO().start();
+				Process process = update_process("bash", install_depend_path.toString()).start();
 				int exit_code = process.waitFor();
 				System.out.println("install_depend.sh 終了: exit=" + exit_code);
 			} else {
@@ -365,18 +369,24 @@ public class Core {
 				git.close();
 			}
 
-			System.out.println("ビルドを開始します...");
-			Process process = new ProcessBuilder("bash", repo_dir.resolve("build.sh").toString()).inheritIO().start();
+			//install_pi.shが依存の入れ直し・配置・ビルド・systemdユニットの書き直し・再起動まで一式を行う
+			//(pull直後なので、新しいinstall_depend.shとユニット定義がそのまま反映される)
+			System.out.println("install_pi.sh を実行します...");
+			Process process = update_process("bash", repo_dir.resolve("install_pi.sh").toString()).directory(repo_dir.toFile()).start();
 			int exit_code = process.waitFor();
-			System.out.println("ビルド終了: exit=" + exit_code);
+			System.out.println("install_pi.sh 終了: exit=" + exit_code);
 			if (exit_code == 0) {
 				build_ok = true;
 			}
 		} catch (Exception e) {
-			System.out.println("Git更新またはビルドに失敗しました: " + e);
+			System.out.println("Git更新またはinstall_pi.shに失敗しました: " + e);
 		}
 
-		//ビルドまで成功したら再起動する。失敗したら再起動せず、素のコンソールに残る
+		//画面のスクロール領域と色を元に戻す
+		reset_update_screen();
+
+		//install_pi.shまで成功したら再起動する(install_pi.sh自身も最後に再起動するので、こちらは保険)。
+		//失敗したら再起動せず、素のコンソールに残る
 		if (build_ok) {
 			try {
 				System.out.println("再起動します...");
@@ -387,6 +397,139 @@ public class Core {
 		}
 
 		System.exit(0);
+	}
+
+	//アップデート中の子プロセスは、出力(標準エラー含む)をコンソール(/dev/tty0)へそのまま流す
+	//(inheritIOだとsystemdのジャーナルへ行ってしまい、テレビ画面にログが出ないため)
+	private static ProcessBuilder update_process(String... command) {
+		ProcessBuilder builder = new ProcessBuilder(command);
+		builder.redirectErrorStream(true);
+		builder.redirectOutput(ProcessBuilder.Redirect.appendTo(new File("/dev/tty0")));
+		return builder;
+	}
+
+	//コンソールの行数・桁数を返す(取れなければnull)。sttyは標準入力の端末を調べるので/dev/tty0を渡す
+	private static int[] console_size() {
+		try {
+			Process process = new ProcessBuilder("stty", "size").redirectInput(new File("/dev/tty0")).start();
+			String out = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
+			process.waitFor();
+			String[] part_list = out.split("\\s+");
+			if (part_list.length == 2) {
+				return new int[]{Integer.parseInt(part_list[0]), Integer.parseInt(part_list[1])};
+			}
+		} catch (Exception e) {
+		}
+		return null;
+	}
+
+	//アップデート画面のバナーをコンソール上部に表示し、以降の出力をその下でスクロールさせる
+	//(「UPDATEING」の綴りは本人の指定どおり。UPDATINGではない)
+	private static void print_update_banner() {
+		String[] line_list = {"UPDATEING NOW.", "DO NOT POWER OFF!"};
+		List<String[]> art_line_list = new ArrayList<>();
+		int art_width = 0;
+		for (String line : line_list) {
+			String[] art = render_art_text(line);
+			art_line_list.add(art);
+			art_width = Math.max(art_width, art[0].length());
+		}
+
+		int width = art_width;
+		int rows = 999;
+		int[] size = console_size();
+		if (size != null) {
+			rows = size[0];
+			if (size[1] > width) {
+				width = size[1];
+			}
+		}
+		int left_pad = (width - art_width) / 2;
+
+		StringBuilder sb = new StringBuilder();
+		sb.append("\u001B[2J\u001B[H");	//画面クリア+左上へ
+		sb.append("\u001B[41;1;37m");	//背景=赤、太字の白文字
+		int banner_height = 0;
+		//上下に1行ずつ赤い余白を挟み、各行の間にも1行空ける
+		List<String> row_list = new ArrayList<>();
+		row_list.add("");
+		for (int i = 0; i < art_line_list.size(); i++) {
+			if (i > 0) {
+				row_list.add("");
+			}
+			for (String art_row : art_line_list.get(i)) {
+				row_list.add(art_row);
+			}
+		}
+		row_list.add("");
+		for (String row : row_list) {
+			StringBuilder line = new StringBuilder();
+			for (int i = 0; i < left_pad; i++) {
+				line.append(' ');
+			}
+			line.append(row);
+			while (line.length() < width) {
+				line.append(' ');
+			}
+			sb.append(line).append("\r\n");
+			banner_height++;
+		}
+		sb.append("\u001B[0m");	//色を戻す(以降のログは通常表示)
+		//バナーの下だけをスクロール領域にして、カーソルをその先頭へ
+		sb.append("\u001B[").append(banner_height + 1).append(";").append(rows).append("r");
+		sb.append("\u001B[").append(banner_height + 1).append(";1H");
+		System.out.print(sb.toString());
+		System.out.flush();
+	}
+
+	//バナー表示で変えたスクロール領域を全画面に戻す
+	private static void reset_update_screen() {
+		System.out.print("\u001B[r\u001B[0m");
+		System.out.flush();
+	}
+
+	//5x5のブロック文字で文字列を描く(返り値は5行)
+	private static String[] render_art_text(String text) {
+		StringBuilder[] row_list = new StringBuilder[5];
+		for (int i = 0; i < 5; i++) {
+			row_list[i] = new StringBuilder();
+		}
+		for (int i = 0; i < text.length(); i++) {
+			String[] glyph = art_glyph(text.charAt(i));
+			for (int r = 0; r < 5; r++) {
+				if (i > 0) {
+					row_list[r].append(' ');
+				}
+				row_list[r].append(glyph[r]);
+			}
+		}
+		String[] result = new String[5];
+		for (int i = 0; i < 5; i++) {
+			result[i] = row_list[i].toString();
+		}
+		return result;
+	}
+
+	private static String[] art_glyph(char c) {
+		switch (c) {
+			case 'A': return new String[]{" ███ ", "█   █", "█████", "█   █", "█   █"};
+			case 'D': return new String[]{"████ ", "█   █", "█   █", "█   █", "████ "};
+			case 'E': return new String[]{"█████", "█    ", "████ ", "█    ", "█████"};
+			case 'F': return new String[]{"█████", "█    ", "████ ", "█    ", "█    "};
+			case 'G': return new String[]{" ████", "█    ", "█  ██", "█   █", " ███ "};
+			case 'I': return new String[]{"█████", "  █  ", "  █  ", "  █  ", "█████"};
+			case 'N': return new String[]{"█   █", "██  █", "█ █ █", "█  ██", "█   █"};
+			case 'O': return new String[]{" ███ ", "█   █", "█   █", "█   █", " ███ "};
+			case 'P': return new String[]{"████ ", "█   █", "████ ", "█    ", "█    "};
+			case 'R': return new String[]{"████ ", "█   █", "████ ", "█ █  ", "█  █ "};
+			case 'T': return new String[]{"█████", "  █  ", "  █  ", "  █  ", "  █  "};
+			case 'U': return new String[]{"█   █", "█   █", "█   █", "█   █", " ███ "};
+			case 'W': return new String[]{"█   █", "█   █", "█ █ █", "██ ██", "█   █"};
+			case '.': return new String[]{"     ", "     ", "     ", "     ", "  █  "};
+			case '!': return new String[]{"  █  ", "  █  ", "  █  ", "     ", "  █  "};
+			case ' ': return new String[]{"   ", "   ", "   ", "   ", "   "};
+			default: return new String[]{"     ", "     ", "     ", "     ", "     "};
+		}
 	}
 
 	private static int value_clamp(int min, int value) {
