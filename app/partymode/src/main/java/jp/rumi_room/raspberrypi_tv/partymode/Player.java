@@ -191,9 +191,12 @@ public class Player {
 			paused.set(true);
 			notify_position();
 		} catch (Exception ex) {
-			Main.send_message(Main.message_map(
-				"TYPE", "LOG",
-				"TEXT", Main.stack_trace_string(ex)));
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 
@@ -216,9 +219,12 @@ public class Player {
 			paused.set(false);
 			notify_position();
 		} catch (Exception ex) {
-			Main.send_message(Main.message_map(
-				"TYPE", "LOG",
-				"TEXT", Main.stack_trace_string(ex)));
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 
@@ -356,9 +362,12 @@ public class Player {
 			}
 			subtitle_list.set(list);
 		} catch (Exception ex) {
-			Main.send_message(Main.message_map(
-				"TYPE", "LOG",
-				"TEXT", Main.stack_trace_string(ex)));
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 		notify_position();
 	}
@@ -395,9 +404,12 @@ public class Player {
 				return (long)(Double.parseDouble(line.trim()) * 1000);
 			}
 		} catch (Exception ex) {
-			Main.send_message(Main.message_map(
-				"TYPE", "LOG",
-				"TEXT", Main.stack_trace_string(ex)));
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 		return 0;
 	}
