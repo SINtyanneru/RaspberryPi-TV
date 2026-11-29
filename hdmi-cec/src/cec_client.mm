@@ -282,9 +282,14 @@ static void on_command_received(void *param, const CEC::cec_command *command) {
 	[(CecClient *)param on_command:command];
 }
 
+//rtv-cecのバージョン(--versionで標準出力へ出す。coreの「これについて」画面が読む)
+#define RTV_CEC_VERSION "1.0"
+
 int main(int argc, char *argv[]) {
-	(void)argc;
-	(void)argv;
+	if (argc > 1 && strcmp(argv[1], "--version") == 0) {
+		printf("%s\n", RTV_CEC_VERSION);
+		return 0;
+	}
 	signal(SIGPIPE, SIG_IGN);
 	CecClient *client = [[CecClient alloc] init];
 	fprintf(stderr, "rtv-cec: waiting for commands on stdin\n");

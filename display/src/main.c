@@ -29,6 +29,9 @@
 #include "backend.h"
 #include "xdg-shell-protocol.h"
 
+//rtv-displayのバージョン(--versionで標準出力へ出す。coreの「これについて」画面が読む)
+#define RTV_DISPLAY_VERSION "1.0"
+
 #define BACKGROUND_COLOR 0xFFDCDCDC
 #define WINDOW_WIDTH_FRACTION 2
 #define WINDOW_HEIGHT_FRACTION 2
@@ -1682,7 +1685,10 @@ int main(int argc, char **argv) {
 	int width = 1920;
 	int height = 1080;
 	for (int i = 1; i < argc; i++) {
-		if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
+		if (strcmp(argv[i], "--version") == 0) {
+			printf("%s\n", RTV_DISPLAY_VERSION);
+			return 0;
+		} else if (strcmp(argv[i], "--socket") == 0 && i + 1 < argc) {
 			socket_name = argv[++i];
 		} else if (strcmp(argv[i], "--dump") == 0 && i + 1 < argc) {
 			dump_path = argv[++i];
