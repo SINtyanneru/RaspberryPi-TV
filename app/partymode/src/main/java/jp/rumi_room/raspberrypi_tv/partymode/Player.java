@@ -191,6 +191,9 @@ public class Player {
 			paused.set(true);
 			notify_position();
 		} catch (Exception ex) {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", Main.stack_trace_string(ex)));
 		}
 	}
 
@@ -213,6 +216,9 @@ public class Player {
 			paused.set(false);
 			notify_position();
 		} catch (Exception ex) {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", Main.stack_trace_string(ex)));
 		}
 	}
 
@@ -350,6 +356,9 @@ public class Player {
 			}
 			subtitle_list.set(list);
 		} catch (Exception ex) {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", Main.stack_trace_string(ex)));
 		}
 		notify_position();
 	}
@@ -386,6 +395,9 @@ public class Player {
 				return (long)(Double.parseDouble(line.trim()) * 1000);
 			}
 		} catch (Exception ex) {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", Main.stack_trace_string(ex)));
 		}
 		return 0;
 	}

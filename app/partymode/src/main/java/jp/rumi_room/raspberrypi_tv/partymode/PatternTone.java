@@ -117,6 +117,9 @@ public class PatternTone {
 			Process tone = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
 			tone_process.set(tone);
 		} catch (Exception ex) {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", Main.stack_trace_string(ex)));
 		}
 	}
 

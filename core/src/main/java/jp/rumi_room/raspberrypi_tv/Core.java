@@ -145,6 +145,7 @@ public class Core {
 				try {
 					exit_app();
 				} catch (Exception e) {
+					Main.logger.print_exception(e);
 				}
 			}
 		}));
@@ -177,6 +178,7 @@ public class Core {
 					try {
 						open_info();
 					} catch (Exception e) {
+						Main.logger.print_exception(e);
 					}
 				}
 			})));
@@ -196,6 +198,7 @@ public class Core {
 						try {
 							hide_topmenu();
 						} catch (IOException ex) {
+							Main.logger.print_exception(ex);
 						}
 
 						runing_app = true;
@@ -203,6 +206,7 @@ public class Core {
 						try {
 							App.run(app.id());
 						} catch (IOException ex) {
+							Main.logger.print_exception(ex);
 						}
 					}
 				})
@@ -227,6 +231,7 @@ public class Core {
 				try {
 					ending_text.delete();
 				} catch (IOException e) {
+					Main.logger.print_exception(e);
 				}
 				ending_text = null;
 			}
@@ -240,15 +245,18 @@ public class Core {
 			try {
 				exit_app();
 			} catch (Exception e) {
+				Main.logger.print_exception(e);
 			}
 		}
 		try {
 			Main.display.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			Main.hdmi_cec.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		System.exit(0);
 	}
@@ -263,10 +271,12 @@ public class Core {
 		try {
 			Main.display.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			Main.hdmi_cec.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			new ProcessBuilder("systemctl", "poweroff").inheritIO().start();
@@ -285,10 +295,12 @@ public class Core {
 		try {
 			Main.display.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			Main.hdmi_cec.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			new ProcessBuilder("systemctl", "reboot").inheritIO().start();
@@ -763,6 +775,7 @@ public class Core {
 			try {
 				close_info();
 			} catch (Exception e) {
+				Main.logger.print_exception(e);
 			}
 			return;
 		}
@@ -896,6 +909,7 @@ public class Core {
 		try {
 			Main.hdmi_cec.volume_up();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 	}
 
@@ -907,6 +921,7 @@ public class Core {
 		try {
 			Main.hdmi_cec.volume_down();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 	}
 
@@ -918,6 +933,7 @@ public class Core {
 		try {
 			Main.hdmi_cec.mute();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 	}
 }

@@ -87,6 +87,12 @@ public class HTTPServer {
 		try {
 			client.sendEvent("playqueue", build_queue_json());
 		} catch (Exception ex) {
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 		}
 	}
 

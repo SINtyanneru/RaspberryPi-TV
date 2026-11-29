@@ -31,10 +31,12 @@ public class UpdateScreen {
 		try {
 			Main.display.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			Main.hdmi_cec.close();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 
 		//コンソールの一番上にバナーを固定表示し、以降のログはその下に流す

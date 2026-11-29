@@ -39,6 +39,7 @@ public class SystemInfo {
 				}
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		if (fallback != null) {
 			return fallback;
@@ -56,6 +57,7 @@ public class SystemInfo {
 				return out;
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		return "不明";
 	}
@@ -74,6 +76,7 @@ public class SystemInfo {
 				git.close();
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		return "不明";
 	}
@@ -91,6 +94,7 @@ public class SystemInfo {
 				}
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		return System.getProperty("os.name") + " " + System.getProperty("os.version");
 	}
@@ -137,6 +141,7 @@ public class SystemInfo {
 				}
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		if (fallback != null) {
 			return fallback;
@@ -152,10 +157,12 @@ public class SystemInfo {
 				return name;
 			}
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		try {
 			return InetAddress.getLocalHost().getHostName();
 		} catch (Exception e) {
+			Main.logger.print_exception(e);
 		}
 		return "不明";
 	}
