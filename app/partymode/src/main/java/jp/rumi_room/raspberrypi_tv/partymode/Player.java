@@ -61,6 +61,50 @@ public class Player {
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
+	//音声を遅らせる量(ms)。映像はデコード・変換とフレームバッファー経由の分だけ
+	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる。
+	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
+	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
+
+	//保存済みの音声遅延を読む(無ければ既定値80ms)
+	private static int load_audio_delay_ms() {
+		try {
+			int value = Integer.parseInt(Files.readString(Main.base_dir.resolve("audio_delay_ms.txt")).trim());
+			if (value < 0) {
+				return 0;
+			}
+			if (value > 2000) {
+				return 2000;
+			}
+			return value;
+		} catch (Exception e) {
+			return 80;
+		}
+	}
+
+	public static int get_audio_delay_ms() {
+		return audio_delay_ms.get();
+	}
+
+	//音声の遅延を変更する(保存して、再生中なら現在位置から再生し直して即反映する)
+	public static void set_audio_delay_ms(int value) {
+		if (value < 0) {
+			value = 0;
+		}
+		if (value > 2000) {
+			value = 2000;
+		}
+		audio_delay_ms.set(value);
+		try {
+			Files.writeString(Main.base_dir.resolve("audio_delay_ms.txt"), String.valueOf(value));
+		} catch (Exception e) {
+			//保存できなくても今回の変更は反映する
+		}
+		if (playing_id.get() != null && playing_process.get() != null) {
+			seek_internal(play_position_ms.get());
+		}
+	}
+
 	//音声の出力先。HDMIのALSAカード名はマシンによって違う(Piはvc4hdmi0、IntelはHDMI等)ので、/proc/asound/cardsから探す
 	private static String detect_audio_device() {
 		try {
@@ -712,7 +756,8 @@ public class Player {
 					command.add("-fps_mode");
 					command.add("drop");
 					command.add("-vf");
-					command.add("scale=" + Main.screen_width + ":" + Main.screen_height);
+					//画面と縦横比が違う動画は引き伸ばさず、縮小して中央に配置する(余白は黒)
+					command.add("scale=" + Main.screen_width + ":" + Main.screen_height + ":force_original_aspect_ratio=decrease,pad=" + Main.screen_width + ":" + Main.screen_height + ":(ow-iw)/2:(oh-ih)/2");
 					command.add("-f");
 					command.add("rawvideo");
 					command.add("-pix_fmt");
@@ -726,6 +771,9 @@ public class Player {
 					} else {
 						command.add("0:a:0");
 					}
+					//映像側の遅れに合わせて音声を遅らせる
+					command.add("-af");
+					command.add("adelay=" + audio_delay_ms.get());
 					command.add("-f");
 					command.add("alsa");
 					command.add(AUDIO_DEVICE);
@@ -782,6 +830,9 @@ public class Player {
 					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
 					if (hw_decoder != null && exit_code != 0) {
 						hw_decoder = null;
+						//失敗した位置から再開する(頭から再生し直すと、再生終了間際の
+						//異常終了で動画全体がリピート再生されたように見えるため)
+						start_offset_ms = play_position_ms.get();
 						Main.send_message(new HashMap<>(){{
 							put("TYPE", "LOG");
 							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");

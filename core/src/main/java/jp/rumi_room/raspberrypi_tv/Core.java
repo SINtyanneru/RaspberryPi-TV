@@ -1,8 +1,11 @@
 package jp.rumi_room.raspberrypi_tv;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintWriter;
+import java.nio.charset.Charset;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
@@ -416,10 +419,13 @@ public class Core {
 		return builder;
 	}
 
-	//バナーの「UPDATEING NOW.」を点滅させるための保持領域(点滅スレッドが描き直す)
+	//バナーの「DO NOT POWER OFF!」を点滅させるための保持領域(点滅スレッドが描き直す)
 	private static String[] update_banner_art_row_list = null;
 	private static int update_banner_art_width = 0;
+	private static int update_banner_art_start_row = 0;
 	private static volatile boolean update_banner_blink_run = false;
+	//点滅専用の出力先(/dev/tty0へ直接、1回のwriteでまとめて書き込む)
+	private static OutputStream update_banner_out = null;
 
 	//アップデート画面のバナーをコンソール上部に表示し、以降の出力をその下でスクロールさせる
 	//(「UPDATEING」の綴りは本人の指定どおり。UPDATINGではない)
@@ -442,9 +448,14 @@ public class Core {
 		//上下に1行ずつ赤い余白を挟み、各行の間にも1行空ける
 		List<String> row_list = new ArrayList<>();
 		row_list.add("");
+		int do_not_start_row = 0;
 		for (int i = 0; i < art_line_list.size(); i++) {
 			if (i > 0) {
 				row_list.add("");
+			}
+			if (i == 1) {
+				//「DO NOT POWER OFF!」のアートが始まる端末行(1始まり)
+				do_not_start_row = row_list.size() + 1;
 			}
 			for (String art_row : art_line_list.get(i)) {
 				row_list.add(art_row);
@@ -466,26 +477,31 @@ public class Core {
 		System.out.print(sb.toString());
 		System.out.flush();
 
-		//「UPDATEING NOW.」の点滅を始める(1行目の赤い余白の下、2行目から5行分)
-		update_banner_art_row_list = art_line_list.get(0);
+		//「DO NOT POWER OFF!」の点滅を始める
+		update_banner_art_row_list = art_line_list.get(1);
 		update_banner_art_width = art_width;
+		update_banner_art_start_row = do_not_start_row;
+		//点滅専用の出力先を開く(開けなければ標準出力で代用する)
+		try {
+			update_banner_out = new FileOutputStream("/dev/tty0");
+		} catch (IOException e) {
+			update_banner_out = null;
+		}
 		update_banner_blink_run = true;
 		Thread blink_thread = new Thread(new Runnable() {
 			@Override
 			public void run() {
 				//点滅の位相は開始時刻からの経過で決める。sleep(500)の繰り返しだと、ビルド等の
-				//高負荷で寝過ごした分だけ位相がずれ続け、消えたままの時間が伸びてしまう
+				//高負荷で寝過ごした分だけ位相がずれ続け、消えたままの時間が伸びてしまう。
+				//位相が同じ周期でも毎回強制的に描き直す。子プロセスの出力と混ざって描画が
+				//崩れても、次の周期(最大で500ms後)には直る
 				long start_time = System.currentTimeMillis();
-				boolean painted_visible = true;
 				while (update_banner_blink_run) {
 					long elapsed = System.currentTimeMillis() - start_time;
 					boolean visible = ((elapsed / 500) % 2 == 0);
-					if (visible != painted_visible) {
-						paint_update_banner_art(visible);
-						painted_visible = visible;
-					}
+					paint_update_banner_art(visible);
 					try {
-						Thread.sleep(50);
+						Thread.sleep(500 - (elapsed % 500));
 					} catch (InterruptedException e) {
 						break;
 					}
@@ -496,8 +512,10 @@ public class Core {
 		blink_thread.start();
 	}
 
-	//バナーの「UPDATEING NOW.」(2行目からの5行)を描き直す。visible=falseなら赤い空白にする
-	//カーソル位置は保存して戻すので、下のスクロール領域のログ出力とは干渉しない
+	//バナーの「DO NOT POWER OFF!」(の5行)を描き直す。visible=falseなら赤い空白にする
+	//カーソル位置は保存して戻すので、下のスクロール領域のログ出力とは干渉しない。
+	//書き込みは点滅専用の出力先へ1回でまとめて行う(PrintStream経由だと分割されて、
+	//子プロセスの出力と混ざりやすいため)
 	private static void paint_update_banner_art(boolean visible) {
 		if (update_banner_art_row_list == null) {
 			return;
@@ -506,7 +524,7 @@ public class Core {
 		sb.append("\u001B[s");	//カーソル位置を保存
 		sb.append("\u001B[41;1;37m");	//背景=赤、太字の白文字
 		for (int i = 0; i < update_banner_art_row_list.length; i++) {
-			sb.append("\u001B[").append(2 + i).append(";1H");
+			sb.append("\u001B[").append(update_banner_art_start_row + i).append(";1H");
 			if (visible) {
 				StringBuilder line = new StringBuilder(update_banner_art_row_list[i]);
 				while (line.length() < update_banner_art_width) {
@@ -521,9 +539,21 @@ public class Core {
 		}
 		sb.append("\u001B[0m");	//色を戻す
 		sb.append("\u001B[u");	//カーソル位置を復元
-		synchronized (System.out) {
-			System.out.print(sb.toString());
-			System.out.flush();
+		byte[] data = sb.toString().getBytes(Charset.defaultCharset());
+		if (update_banner_out != null) {
+			synchronized (update_banner_out) {
+				try {
+					update_banner_out.write(data);
+					update_banner_out.flush();
+				} catch (IOException e) {
+					//書けなくても点滅スレッドは止めない
+				}
+			}
+		} else {
+			synchronized (System.out) {
+				System.out.print(sb.toString());
+				System.out.flush();
+			}
 		}
 	}
 

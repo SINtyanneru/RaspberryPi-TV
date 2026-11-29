@@ -338,6 +338,31 @@ public class HTTPServer {
 			}
 		});
 
+		app.get("/api/audio_delay", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				ctx.status(200);
+				ctx.result("{\"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
+			}
+		});
+
+		app.post("/api/audio_delay", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				JsonNode root;
+				try {
+					root = OM.readTree(ctx.body());
+				} catch (JsonProcessingException e) {
+					ctx.status(400);
+					return;
+				}
+
+				Player.set_audio_delay_ms(root.get("DELAY_MS").asInt());
+				ctx.status(200);
+				ctx.result("{\"STATUS\": true, \"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
+			}
+		});
+
 		app.post("/api/pause", new Handler() {
 			@Override
 			public void handle(Context ctx) throws Exception {

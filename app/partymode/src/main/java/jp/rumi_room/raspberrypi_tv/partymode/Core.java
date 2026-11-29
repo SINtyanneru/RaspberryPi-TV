@@ -278,6 +278,13 @@ public class Core {
 			Indicate.get_g().drawString(title_text, title_x, title_y);
 		}
 
+		//追加した人のIP
+		Indicate.get_g().setColor(new Color(200, 200, 200));
+		Indicate.get_g().setFont(font.deriveFont(32.0f));
+		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
+		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
+		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x, adder_y);
+
 		Indicate.redraw();
 	}
 
@@ -487,10 +494,19 @@ public class Core {
 		}
 
 		//Youtube
-		if (url.getHost().equals("www.youtube.com") || url.getHost().equals("youtu.be")) {
-			if ("youtu.be".equals(url.getHost())) {
-				String id = url.getPath().substring(1); //先頭の "/" を落とす
-				url = URI.create("https://www.youtube.com/watch?v=" + id);
+		String host = url.getHost();
+		if (host.equals("www.youtube.com") || host.equals("youtube.com") || host.equals("m.youtube.com") || host.equals("music.youtube.com") || host.equals("youtu.be")) {
+			//動画IDが取れるURL(youtu.be、/shorts/、/live/等)は、通常のwatch形式へそろえる
+			//(ショート動画も通常の動画と全く同じ扱いにできる)
+			String normalized_id = get_video_id(url);
+			if (normalized_id == null && host.equals("youtu.be")) {
+				String path = url.getPath();
+				if (path != null && path.length() > 1) {
+					normalized_id = path.substring(1).split("/")[0];
+				}
+			}
+			if (normalized_id != null && normalized_id.isEmpty() == false) {
+				url = URI.create("https://www.youtube.com/watch?v=" + normalized_id);
 			}
 
 			String video_id;

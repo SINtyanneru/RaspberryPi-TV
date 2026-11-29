@@ -214,6 +214,9 @@
 				<DIV>
 					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
 				</DIV>
+				<DIV>
+					音声の遅延: <BUTTON onclick="change_audio_delay(-20)">-20ms</BUTTON> <SPAN ID="AUDIO_DELAY">-</SPAN> <BUTTON onclick="change_audio_delay(20)">+20ms</BUTTON>
+				</DIV>
 			</DIV>
 			<DIV CLASS="PLATE">
 				<DIV>
@@ -447,6 +450,8 @@
 			seeking = false;
 		});
 
+		load_audio_delay();
+
 		const source = new EventSource("/api/sse");
 
 		source.addEventListener("playtime", function(event) {
@@ -475,6 +480,31 @@
 			await fetch("/api/" + name, {
 				method: "POST"
 			});
+		}
+
+		let audio_delay_ms = 0;
+
+		//音声の遅延を読み込む
+		async function load_audio_delay() {
+			const res = await fetch("/api/audio_delay");
+			const json = await res.json();
+			audio_delay_ms = json.DELAY_MS;
+			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
+		}
+
+		//音声の遅延を変更する(再生中はその場で反映される)
+		async function change_audio_delay(delta) {
+			const res = await fetch("/api/audio_delay", {
+				method: "POST",
+				body: JSON.stringify(
+					{
+						"DELAY_MS": audio_delay_ms + delta
+					}
+				)
+			});
+			const json = await res.json();
+			audio_delay_ms = json.DELAY_MS;
+			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
 		}
 
 		//キューの編集(結果はSSEのplayqueueで反映される)
