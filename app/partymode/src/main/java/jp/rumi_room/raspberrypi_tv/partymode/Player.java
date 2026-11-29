@@ -59,7 +59,36 @@ public class Player {
 
 	//音声の出力先(ALSAのHDMIデバイス。動画再生とテストトーンで共用)
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
-	private final static String AUDIO_DEVICE = "hdmi:CARD=vc4hdmi0,DEV=0";
+	private final static String AUDIO_DEVICE = detect_audio_device();
+
+	//音声の出力先。HDMIのALSAカード名はマシンによって違う(Piはvc4hdmi0、IntelはHDMI等)ので、/proc/asound/cardsから探す
+	private static String detect_audio_device() {
+		try {
+			String hdmi_id = null;
+			for (String line : Files.readAllLines(Path.of("/proc/asound/cards"))) {
+				//行の形: " 1 [HDMI           ]: HDA-Intel - HDA Intel HDMI"
+				int open = line.indexOf('[');
+				int close = line.indexOf(']');
+				if (open < 0 || close < 0) {
+					continue;
+				}
+				String id = line.substring(open + 1, close).trim();
+				if (id.startsWith("vc4hdmi")) {
+					//PiのHDMIが最優先
+					return "hdmi:CARD=" + id + ",DEV=0";
+				}
+				if (hdmi_id == null && (id.contains("HDMI") || line.substring(close + 1).contains("HDMI"))) {
+					hdmi_id = id;
+				}
+			}
+			if (hdmi_id != null) {
+				return "hdmi:CARD=" + hdmi_id + ",DEV=0";
+			}
+		} catch (Exception ex) {
+			//読めなかったら従来のPi向けに倒す
+		}
+		return "hdmi:CARD=vc4hdmi0,DEV=0";
+	}
 	//テストパターンのテストトーン用ffmpegプロセス
 	private static AtomicReference<Process> tone_process = new AtomicReference<>(null);
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
