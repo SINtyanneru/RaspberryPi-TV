@@ -5,7 +5,7 @@ set -e
 cd "$(dirname "$0")"
 
 CC=${CC:-clang}
-CFLAGS="-std=c11 -Wall -Wextra -Wno-unused-parameter -O2 -g"
+CFLAGS="-std=c11 -Wall -Wextra -Wno-unused-parameter -O3 -march=native -g"
 GEN=gen
 OUT=../build
 
