@@ -204,6 +204,12 @@ static uint32_t now_msec(void) {
 	return (uint32_t)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
 }
 
+static uint64_t now_usec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
+}
+
 //--- 合成 -----------------------------------------------------------------
 
 //座標計算用にu64をint64へ飽和させる（画面より遥かに大きい値は丸めてよい）
@@ -1400,9 +1406,18 @@ static void framebuffer_wakeup(struct server *server) {
 static void *framebuffer_reader_main(void *data) {
 	struct display_object *object = data;
 	struct server *server = object->server;
+	uint32_t last_complete_msec = 0;
+	uint32_t last_swap_msec = 0;
+	int frame_waited = 0;
+	int saw_live = 0;
 	for (;;) {
 		while (object->frame_received < object->frame_size) {
+			uint64_t read_start_usec = now_usec();
 			ssize_t n = read(object->client_fd, object->frame_back + object->frame_received, object->frame_size - object->frame_received);
+			if (now_usec() - read_start_usec >= 3000) {
+				//読み取りが3ms以上待たされた=書き込み側の実時間ペースに追いついている
+				frame_waited = 1;
+			}
 			if (n > 0) {
 				object->frame_received += (size_t)n;
 				continue;
@@ -1415,14 +1430,32 @@ static void *framebuffer_reader_main(void *data) {
 			framebuffer_wakeup(server);
 			return NULL;
 		}
-		//既に次のフレームが丸ごと届いているなら、このフレームは古いので表示に回さず捨てる
-		//（詰まった後にまとめて届いた場合など、最新のフレームへ一気に追いつく）
+		//1フレーム揃った。ただし、詰まっていた在庫をまとめて吐き出している最中の
+		//フレームは表示に回さず捨てて、実時間の流れに戻った所で最新のフレームへ
+		//バツンと切り替える（在庫を順番に表示すると早送りのように見えるため）。
+		//在庫かどうかの判定は「読み取り側が待たされたか」で行う。実時間の書き込み
+		//側は次フレームのデコードと変換に時間がかかるので、読み取りは必ずどこかで
+		//待たされる（またはフレームの到着自体に時間がかかる）。在庫の吐き出し中は
+		//データが常に用意されていて、待たされることがない。
+		uint32_t complete_msec = now_msec();
 		int queued = 0;
-		if (ioctl(object->client_fd, FIONREAD, &queued) == 0 && queued >= (int)object->frame_size) {
+		ioctl(object->client_fd, FIONREAD, &queued);
+		int live = frame_waited != 0 || (last_complete_msec != 0 && complete_msec - last_complete_msec >= 20);
+		if (live) {
+			saw_live = 1;
+		}
+		int stale = queued >= (int)(object->frame_size / 2) || live == 0;
+		last_complete_msec = complete_msec;
+		frame_waited = 0;
+		if (stale && (saw_live != 0 || complete_msec - last_swap_msec < 500)) {
 			object->frame_received = 0;
 			continue;
 		}
-		//1フレーム揃ったので表と入れ替える
+		//最新のフレームなので表と入れ替える。
+		//（在庫でも、実時間フレームを一度も見たことがない書き込み側からは500ms
+		//以上何も表示できていない場合に最新を出す。書き込み側が実時間より速い
+		//のが通常の状態なら、固まらずに済むための逃げ道）
+		last_swap_msec = complete_msec;
 		pthread_mutex_lock(&server->frame_mutex);
 		uint8_t *tmp = object->frame_front;
 		object->frame_front = object->frame_back;
