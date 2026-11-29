@@ -756,7 +756,8 @@ public class Player {
 					command.add("-fps_mode");
 					command.add("drop");
 					command.add("-vf");
-					command.add("scale=" + Main.screen_width + ":" + Main.screen_height);
+					//画面と縦横比が違う動画は引き伸ばさず、縮小して中央に配置する(余白は黒)
+					command.add("scale=" + Main.screen_width + ":" + Main.screen_height + ":force_original_aspect_ratio=decrease,pad=" + Main.screen_width + ":" + Main.screen_height + ":(ow-iw)/2:(oh-ih)/2");
 					command.add("-f");
 					command.add("rawvideo");
 					command.add("-pix_fmt");
