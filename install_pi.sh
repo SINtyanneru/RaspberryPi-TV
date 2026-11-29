@@ -30,10 +30,63 @@ mkdir -p /var/raspberrypi-tv
 mkdir -p /etc/raspberrypi_tv
 
 #systemdデーモンのセットアップ（rootで実行する前提なのでUser=は指定しない）
+#音声用PipeWire一式:コアと同じXDG_RUNTIME_DIRで動かし、Pulse互換ソケットをサービス内から使えるようにする
+cat > /etc/systemd/system/raspberrypi-tv-pipewire.service <<'EOF'
+[Unit]
+Description=RaspberryPi TV PipeWire
+Before=raspberrypi-tv.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipewire
+RuntimeDirectory=raspberrypi-tv
+Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/raspberrypi-tv-wireplumber.service <<'EOF'
+[Unit]
+Description=RaspberryPi TV WirePlumber
+After=raspberrypi-tv-pipewire.service
+Before=raspberrypi-tv.service
+
+[Service]
+Type=simple
+#WirePlumberはセッションD-Busが無いと起動直後に終了してしまうので、専用のバスを抱かせる
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/wireplumber
+RuntimeDirectory=raspberrypi-tv
+Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/raspberrypi-tv-pipewire-pulse.service <<'EOF'
+[Unit]
+Description=RaspberryPi TV PipeWire Pulse
+After=raspberrypi-tv-pipewire.service
+Before=raspberrypi-tv.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pipewire-pulse
+RuntimeDirectory=raspberrypi-tv
+Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat > /etc/systemd/system/raspberrypi-tv.service <<'EOF'
 [Unit]
 Description=RaspberryPi TV
-After=getty@tty1.service
+After=getty@tty1.service raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service
+Wants=raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service
 
 [Service]
 Type=idle
@@ -48,7 +101,7 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable raspberrypi-tv.service
+systemctl enable raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspberrypi-tv-pipewire-pulse.service raspberrypi-tv.service
 
 echo "installed: raspberrypi-tv"
 
