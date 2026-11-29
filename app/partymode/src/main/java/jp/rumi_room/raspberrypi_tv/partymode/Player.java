@@ -53,6 +53,9 @@ public class Player {
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
+	//動画が自然に終わって次の動画へ続く時に入れる間(ms)
+	private final static long NEXT_WAIT_MS = 500;
+
 	//音声の出力先を返す(テストトーン側からも使う)
 	static String audio_device() {
 		return AUDIO_DEVICE;
@@ -492,8 +495,34 @@ public class Player {
 		}).start();
 
 		UUID pending_id = null;
+		boolean natural_pending = false;
 		while (true) {
 			try {
+				//自然に終わって次の動画へ続く時だけ、少し間を空けてから始める
+				//(待ちの間に停止やジャンプの操作が来たら、そちらを優先する)
+				if (pending_id != null && natural_pending) {
+					natural_pending = false;
+					long wait_end = System.currentTimeMillis() + NEXT_WAIT_MS;
+					while (System.currentTimeMillis() < wait_end) {
+						if (player_request.get() == PlayerRequest.Stop) {
+							player_request.set(PlayerRequest.None);
+							pending_id = null;
+							break;
+						}
+						UUID jump_id = jump_target_id.getAndSet(null);
+						if (jump_id != null) {
+							play_wait_queue.remove(jump_id);
+							pending_id = jump_id;
+							break;
+						}
+						try {
+							Thread.sleep(50);
+						} catch (InterruptedException e) {
+							break;
+						}
+					}
+				}
+
 				UUID id;
 				if (pending_id != null) {
 					id = pending_id;
@@ -631,6 +660,7 @@ public class Player {
 					if (next.isPresent() && next.get().get_downloaded()) {
 						play_wait_queue.remove(next.get().get_id());
 						pending_id = next.get().get_id();
+						natural_pending = true;
 					}
 					break;
 				}
