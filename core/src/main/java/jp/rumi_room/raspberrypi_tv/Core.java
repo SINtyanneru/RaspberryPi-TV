@@ -18,8 +18,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.eclipse.jgit.api.CheckoutCommand;
 import org.eclipse.jgit.api.Git;
@@ -220,9 +218,6 @@ public class Core {
 		}
 
 		init_topmenu_objects();
-
-		//音声のデフォルト出力先をテレビ(HDMI)に固定する
-		setup_default_sink();
 
 		//メインループ
 		while (true) {
@@ -1212,12 +1207,12 @@ public class Core {
 			}
 
 			case HdmiCec.KEY_VOLUME_UP: {
-				change_volume(5);
+				volume_up();
 				return;
 			}
 
 			case HdmiCec.KEY_VOLUME_DOWN: {
-				change_volume(-5);
+				volume_down();
 				return;
 			}
 
@@ -1247,80 +1242,35 @@ public class Core {
 		}
 	}
 
-	//音声のデフォルト出力先(Raspberry Pi 4のvc4 HDMI0)。
-	//ファームウェア側の音声(mailbox)がデフォルトに選ばれるとテレビから音が出ないため、HDMIに固定する
-	private final static String DEFAULT_SINK = "alsa_output.platform-fef00700.hdmi.hdmi-stereo";
-
-	//デフォルトシンクをHDMIへ固定する(裏スレッドで、サーバーとシンクの出現を待ちながら数回試す)。
-	//install_pi.sh側のWirePlumber設定でも同じ指定をしているので、これはその保険
-	private static void setup_default_sink() {
-		if (Main.DEV) {
+	//音量を上げる(音声はALSAへ直接出しているので、音量はテレビ側で制御する。CECでテレビへ送る)
+	private static void volume_up() {
+		if (Main.hdmi_cec == null) {
 			return;
 		}
-		Thread thread = new Thread(new Runnable() {
-			@Override
-			public void run() {
-				for (int i = 0; i < 30; i++) {
-					try {
-						Process process = new ProcessBuilder(Main.PACTL, "set-default-sink", DEFAULT_SINK).start();
-						if (process.waitFor() == 0) {
-							return;
-						}
-						Thread.sleep(2000);
-					} catch (Exception e) {
-						return;
-					}
-				}
-			}
-		});
-		thread.setDaemon(true);
-		thread.start();
-	}
-
-	//音量を変える(PipeWireのPulse互換に対してpactlでデフォルトシンクを操作する。0〜100%に収める)
-	private static void change_volume(int delta) {
 		try {
-			int current = get_volume();
-			if (current < 0) {
-				//現在値が取れなければ相対指定で変える
-				String relative = delta + "%";
-				if (delta > 0) {
-					relative = "+" + delta + "%";
-				}
-				new ProcessBuilder(Main.PACTL, "set-sink-volume", "@DEFAULT_SINK@", relative).start().waitFor();
-				return;
-			}
-			int target = current + delta;
-			if (target < 0) {
-				target = 0;
-			}
-			if (target > 100) {
-				target = 100;
-			}
-			new ProcessBuilder(Main.PACTL, "set-sink-volume", "@DEFAULT_SINK@", target + "%").start().waitFor();
+			Main.hdmi_cec.volume_up();
 		} catch (Exception e) {
 		}
 	}
 
-	//現在の音量(%)を取る(取れなければ-1)
-	private static int get_volume() {
+	//音量を下げる
+	private static void volume_down() {
+		if (Main.hdmi_cec == null) {
+			return;
+		}
 		try {
-			Process process = new ProcessBuilder(Main.PACTL, "get-sink-volume", "@DEFAULT_SINK@").start();
-			String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-			process.waitFor();
-			Matcher matcher = Pattern.compile("(\\d+)%").matcher(output);
-			if (matcher.find()) {
-				return Integer.parseInt(matcher.group(1));
-			}
+			Main.hdmi_cec.volume_down();
 		} catch (Exception e) {
 		}
-		return -1;
 	}
 
 	//ミュートを切り替える
 	private static void toggle_mute() {
+		if (Main.hdmi_cec == null) {
+			return;
+		}
 		try {
-			new ProcessBuilder(Main.PACTL, "set-sink-mute", "@DEFAULT_SINK@", "toggle").start().waitFor();
+			Main.hdmi_cec.mute();
 		} catch (Exception e) {
 		}
 	}

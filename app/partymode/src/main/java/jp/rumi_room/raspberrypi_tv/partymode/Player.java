@@ -57,8 +57,9 @@ public class Player {
 
 	private final static ObjectMapper OM = new ObjectMapper();
 
-	//音声の出力先(Pulseのデバイス名。動画再生とテストトーンで共用)
-	private final static String AUDIO_DEVICE = "partymode";
+	//音声の出力先(ALSAのHDMIデバイス。動画再生とテストトーンで共用)
+	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
+	private final static String AUDIO_DEVICE = "hdmi:CARD=vc4hdmi0,DEV=0";
 	//テストパターンのテストトーン用ffmpegプロセス
 	private static AtomicReference<Process> tone_process = new AtomicReference<>(null);
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
@@ -283,7 +284,7 @@ public class Player {
 			command.add("-map");
 			command.add("[a]");
 			command.add("-f");
-			command.add("pulse");
+			command.add("alsa");
 			command.add(AUDIO_DEVICE);
 			Process tone = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
 			tone_process.set(tone);
@@ -629,7 +630,7 @@ public class Player {
 					command.add("-pix_fmt");
 					command.add("bgra");
 					command.add("unix://" + Main.vide_fb);
-					//音声(PipeWireのPulse互換へ。音量均一化はダウンロード時に済ませてある)
+					//音声(ALSAで直接HDMIへ。音量均一化はダウンロード時に済ませてある)
 					//ライブで映像と音声が別URLの時は、音声は2番目の入力から取る
 					command.add("-map");
 					if (pi.get_live() && stream_url_list.size() >= 2) {
@@ -638,7 +639,7 @@ public class Player {
 						command.add("0:a:0");
 					}
 					command.add("-f");
-					command.add("pulse");
+					command.add("alsa");
 					command.add(AUDIO_DEVICE);
 
 					play_position_ms.set(start_offset_ms);
