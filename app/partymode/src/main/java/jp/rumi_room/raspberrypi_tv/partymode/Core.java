@@ -278,6 +278,13 @@ public class Core {
 			Indicate.get_g().drawString(title_text, title_x, title_y);
 		}
 
+		//追加した人のIP
+		Indicate.get_g().setColor(new Color(200, 200, 200));
+		Indicate.get_g().setFont(font.deriveFont(32.0f));
+		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
+		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
+		Indicate.get_g().drawString(pi.get_adder().getHostAddress(), title_x, adder_y);
+
 		Indicate.redraw();
 	}
 
