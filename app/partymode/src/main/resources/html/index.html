@@ -78,6 +78,22 @@
 				height: 100%;
 				background: var(--link-color);
 			}
+			.DL_STEP_BAR{
+				display: flex;
+				gap: 4px;
+				margin-top: 2px;
+			}
+			.DL_STEP_CELL{
+				flex: 1;
+				text-align: center;
+				background: rgba(0, 0, 0, 0.15);
+				border-radius: 4px;
+				padding: 2px 0;
+			}
+			.DL_STEP_CELL_ON{
+				background: var(--link-color);
+				color: #FFFFFF;
+			}
 
 			.SEEK_ROW{
 				display: flex;
@@ -271,19 +287,24 @@
 
 				if (item.DOWNLOADED == false && item.LIVE == false && item.ERROR == false) {
 					const step_name_list = ["", "ダウンロード", "変換"];
-					const overall_percent = Math.floor(((item.DOWNLOAD_STEP - 1) * 100 + item.DOWNLOAD_PROGRESS) / item.DOWNLOAD_STEP_COUNT);
 
 					let dl_label = document.createElement("DIV");
 					dl_label.className = "DL_LABEL";
 					dl_label.textContent = `ダウンロード中... ステップ ${item.DOWNLOAD_STEP_COUNT}\\${item.DOWNLOAD_STEP}`;
 					text_div.append(dl_label);
 
+					//一段目はステップ表示(ステップごとの区切り。今のステップまで色が付く。少しづつは増えない)
 					let dl_bar = document.createElement("DIV");
-					dl_bar.className = "DL_PROGRESS";
-					let dl_fill = document.createElement("DIV");
-					dl_fill.className = "DL_PROGRESS_FILL";
-					dl_fill.style.width = overall_percent + "%";
-					dl_bar.append(dl_fill);
+					dl_bar.className = "DL_STEP_BAR";
+					for (let s = 1; s <= item.DOWNLOAD_STEP_COUNT; s++) {
+						let cell = document.createElement("DIV");
+						cell.className = "DL_STEP_CELL";
+						if (s <= item.DOWNLOAD_STEP) {
+							cell.className += " DL_STEP_CELL_ON";
+						}
+						cell.textContent = s + "ステップ目";
+						dl_bar.append(cell);
+					}
 					text_div.append(dl_bar);
 
 					let step_label = document.createElement("DIV");
