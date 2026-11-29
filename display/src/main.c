@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <time.h>
@@ -1413,6 +1414,13 @@ static void *framebuffer_reader_main(void *data) {
 			object->disconnect_pending = 1;
 			framebuffer_wakeup(server);
 			return NULL;
+		}
+		//既に次のフレームが丸ごと届いているなら、このフレームは古いので表示に回さず捨てる
+		//（詰まった後にまとめて届いた場合など、最新のフレームへ一気に追いつく）
+		int queued = 0;
+		if (ioctl(object->client_fd, FIONREAD, &queued) == 0 && queued >= (int)object->frame_size) {
+			object->frame_received = 0;
+			continue;
 		}
 		//1フレーム揃ったので表と入れ替える
 		pthread_mutex_lock(&server->frame_mutex);
