@@ -149,10 +149,7 @@ public class App {
 							case "WEBPAGE": {
 								int port = (int)message.get("PORT");
 
-								ByteArrayOutputStream baos = new ByteArrayOutputStream();
-								baos.write(new byte[] { 0x31 });
-								baos.write(ByteBuffer.allocate(4).putInt(port).array());
-								HTTPServer.ws_queue.put(baos.toByteArray());
+								HTTPServer.set_webpage_port(port);
 								break;
 							}
 						}
@@ -169,10 +166,7 @@ public class App {
 					fb_list.clear();
 
 					//WebUIのWEBPAGEは無(ポート0)を指すようにする
-					ByteArrayOutputStream webpage_baos = new ByteArrayOutputStream();
-					webpage_baos.write(new byte[] { 0x31 });
-					webpage_baos.write(ByteBuffer.allocate(4).putInt(0).array());
-					HTTPServer.ws_queue.put(webpage_baos.toByteArray());
+					HTTPServer.set_webpage_port(0);
 
 					Core.end_app();
 				} catch (Exception ex) {
