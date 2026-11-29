@@ -154,6 +154,12 @@
 			.QUEUE_ITEM > DIV {
 				min-width: 0;
 			}
+			/*キューアイテム左側のボタン列(上から↑・削除・↓)*/
+			.QUEUE_BUTTONS {
+				display: flex;
+				flex-direction: column;
+				gap: 4px;
+			}
 			.QUEUE_ITEM IMG {
 				width: 160px;
 				height: 90px;
@@ -213,11 +219,10 @@
 					height: auto;
 					aspect-ratio: 16 / 9;
 				}
-				.QUEUE_ITEM > DIV:last-child{
-					display: flex;
-					gap: 8px;
+				.QUEUE_BUTTONS{
+					flex-direction: row;
 				}
-				.QUEUE_ITEM > DIV:last-child BUTTON{
+				.QUEUE_BUTTONS BUTTON{
 					flex: 1;
 				}
 			}
@@ -397,7 +402,9 @@
 
 				item_div.append(text_div);
 
+				//ボタンはアイテムの左側に、上から↑・削除・↓の順で縦に並べる
 				let button_div = document.createElement("DIV");
+				button_div.className = "QUEUE_BUTTONS";
 
 				//画面の上はキューの後方、下は前方にあたる
 				let up_button = document.createElement("BUTTON");
@@ -407,13 +414,6 @@
 				};
 				button_div.append(up_button);
 
-				let down_button = document.createElement("BUTTON");
-				down_button.textContent = "↓";
-				down_button.onclick = function() {
-					queue_move(item.ID, queue_index - 1);
-				};
-				button_div.append(down_button);
-
 				let delete_button = document.createElement("BUTTON");
 				delete_button.textContent = "削除";
 				delete_button.onclick = function() {
@@ -421,7 +421,14 @@
 				};
 				button_div.append(delete_button);
 
-				item_div.append(button_div);
+				let down_button = document.createElement("BUTTON");
+				down_button.textContent = "↓";
+				down_button.onclick = function() {
+					queue_move(item.ID, queue_index - 1);
+				};
+				button_div.append(down_button);
+
+				item_div.prepend(button_div);
 
 				item_div.addEventListener("dragstart", function(event) {
 					drag_id = item.ID;
