@@ -63,6 +63,22 @@
 				white-space: nowrap;
 			}
 
+			.DL_LABEL{
+				font-size: 12px;
+				margin-top: 4px;
+			}
+			.DL_PROGRESS{
+				height: 8px;
+				background: rgba(0, 0, 0, 0.15);
+				border-radius: 4px;
+				overflow: hidden;
+				margin-top: 2px;
+			}
+			.DL_PROGRESS_FILL{
+				height: 100%;
+				background: var(--link-color);
+			}
+
 			.SEEK_ROW{
 				display: flex;
 				align-items: center;
@@ -252,6 +268,21 @@
 				let adder_div = document.createElement("DIV");
 				adder_div.textContent = item.ADDER;
 				text_div.append(adder_div);
+
+				if (item.DOWNLOADED == false && item.LIVE == false && item.ERROR == false) {
+					let dl_label = document.createElement("DIV");
+					dl_label.className = "DL_LABEL";
+					dl_label.textContent = `ダウンロード中... ${item.DOWNLOAD_PROGRESS}%`;
+					text_div.append(dl_label);
+
+					let dl_bar = document.createElement("DIV");
+					dl_bar.className = "DL_PROGRESS";
+					let dl_fill = document.createElement("DIV");
+					dl_fill.className = "DL_PROGRESS_FILL";
+					dl_fill.style.width = item.DOWNLOAD_PROGRESS + "%";
+					dl_bar.append(dl_fill);
+					text_div.append(dl_bar);
+				}
 
 				item_div.append(text_div);
 

@@ -105,6 +105,7 @@ public class Core {
 						download_current_percent = percent;
 						pi.set_download_progress(percent);
 						draw_indicate();
+						HTTPServer.broadcast_playqueue();
 					}
 				});
 
@@ -115,10 +116,12 @@ public class Core {
 					send_log("ダウンロード失敗(yt-dlpがエラー終了): " + pi.get_title());
 					show_indicate_error("ダウンロード失敗: " + pi.get_title());
 					pi.set_error(true);
+					HTTPServer.broadcast_playqueue();
 					continue;
 				}
 
 				pi.set_downloaded(true);
+				HTTPServer.broadcast_playqueue();
 
 				send_log("再生キューに追加: " + pi.get_title());
 				Player.add_wait_queue(pi.get_id());
@@ -129,6 +132,7 @@ public class Core {
 				send_log(string_writer.toString());
 				show_indicate_error("エラー: " + pi.get_title());
 				pi.set_error(true);
+				HTTPServer.broadcast_playqueue();
 				continue;
 			}
 		}
