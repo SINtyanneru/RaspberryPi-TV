@@ -108,6 +108,22 @@ cat > /etc/wireplumber/wireplumber.conf.d/50-rtv-default-sink.conf <<'EOF'
 wireplumber.settings = {
   default.configured.audio.sink = "alsa_output.platform-fef00700.hdmi.hdmi-stereo"
 }
+
+#出力ノードをサスペンドしない(サスペンドするとストリームが来ても復帰せず無音になるため)
+monitor.alsa.rules = [
+  {
+    matches = [
+      {
+        node.name = "~alsa_output.*"
+      }
+    ]
+    actions = {
+      update-props = {
+        session.suspend-timeout-seconds = 0
+      }
+    }
+  }
+]
 EOF
 
 systemctl daemon-reload
