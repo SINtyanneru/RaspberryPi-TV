@@ -74,11 +74,12 @@ static int drm_buffer_create(struct drm_data *data, struct drm_buffer *buffer) {
 	buffer->handle = create.handle;
 	buffer->pitch = create.pitch;
 	buffer->size = create.size;
-	//プライマリはARGB8888にする（ハードウェアプレーンの映像を透かすため）
+	//プライマリは最下層なので不透明(XRGB8888)でよい。ARGB8888はvc4では通るが、
+	//Intel等のプライマリプレーンでは対応しておらず、drmModeSetCrtcがEINVALで失敗する
 	uint32_t handles[4] = {create.handle, 0, 0, 0};
 	uint32_t pitches[4] = {create.pitch, 0, 0, 0};
 	uint32_t offsets[4] = {0, 0, 0, 0};
-	if (drmModeAddFB2(data->fd, create.width, create.height, DRM_FORMAT_ARGB8888, handles, pitches, offsets, &buffer->fb_id, 0) != 0) {
+	if (drmModeAddFB2(data->fd, create.width, create.height, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &buffer->fb_id, 0) != 0) {
 		fprintf(stderr, "rtv-display: drmModeAddFB2 failed\n");
 		return -1;
 	}

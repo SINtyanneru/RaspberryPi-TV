@@ -1,6 +1,7 @@
 package jp.rumi_room.raspberrypi_tv;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -25,6 +26,27 @@ import jp.rumi_room.raspberrypi_tv.Tool.Resource;
 
 public class HTTPServer {
 	public static BlockingQueue<byte[]> ws_queue = new LinkedBlockingQueue<>();
+
+	//現在表示すべき子アプリのWebUIポート(0=なし)。イベントとして流すだけだと後から開いたブラウザへ伝わらないので、状態として保持する
+	public static volatile int webpage_port = 0;
+
+	//WEBPAGE表示先の通知パケット(0x31+ポート)を作る
+	private static byte[] webpage_packet(int port) throws IOException {
+		ByteArrayOutputStream baos = new ByteArrayOutputStream();
+		baos.write(new byte[] { 0x31 });
+		baos.write(ByteBuffer.allocate(4).putInt(port).array());
+		return baos.toByteArray();
+	}
+
+	//WEBPAGE表示先の変更を記録し、接続中のブラウザへも知らせる
+	public static void set_webpage_port(int port) {
+		webpage_port = port;
+		try {
+			ws_queue.put(webpage_packet(port));
+		} catch (Exception ex) {
+			ex.printStackTrace();
+		}
+	}
 
 	public static void start() {
 		Javalin app = Javalin.create().start(80);
@@ -56,6 +78,9 @@ public class HTTPServer {
 							baos.write(Main.VERSION.getBytes(StandardCharsets.UTF_8));
 
 							ctx.send(ByteBuffer.wrap(baos.toByteArray()));
+
+							//後から開いたブラウザにも、現在の表示先をすぐ伝える
+							ctx.send(ByteBuffer.wrap(webpage_packet(webpage_port)));
 						} catch (Exception e) {
 							ctx.closeSession();
 						}
