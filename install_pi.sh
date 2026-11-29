@@ -34,6 +34,8 @@ cat > /etc/systemd/system/raspberrypi-tv.service <<'EOF'
 [Unit]
 Description=RaspberryPi TV
 After=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
 
 [Service]
 Type=simple
