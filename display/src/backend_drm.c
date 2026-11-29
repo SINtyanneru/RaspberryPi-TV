@@ -397,8 +397,21 @@ static void discover_planes(struct drm_data *data) {
 			data->primary_zpos_id = find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &zpos, &data->primary_zmin, &data->primary_zmax, &data->primary_zpos_immutable);
 			data->primary_id = plane_id;
 			data->primary_zpos = (uint32_t)zpos;
+			fprintf(stderr, "rtv-display: primary plane %u zpos=%llu range=%llu..%llu %s prop=%u\n",
+				plane_id, (unsigned long long)zpos,
+				(unsigned long long)data->primary_zmin, (unsigned long long)data->primary_zmax,
+				data->primary_zpos_immutable ? "immutable" : "mutable", data->primary_zpos_id);
 			have_primary = 1;
 		} else if (type == DRM_PLANE_TYPE_OVERLAY && data->overlay_count < 8) {
+			uint64_t ozpos = 0;
+			uint64_t ozmin = 0;
+			uint64_t ozmax = 0;
+			int oimmutable = 0;
+			find_property(data->fd, plane_id, DRM_MODE_OBJECT_PLANE, "zpos", &ozpos, &ozmin, &ozmax, &oimmutable);
+			fprintf(stderr, "rtv-display: overlay plane %u zpos=%llu range=%llu..%llu %s\n",
+				plane_id, (unsigned long long)ozpos,
+				(unsigned long long)ozmin, (unsigned long long)ozmax,
+				oimmutable ? "immutable" : "mutable");
 			data->overlay_ids[data->overlay_count] = plane_id;
 			data->overlay_count++;
 		}
@@ -528,10 +541,20 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 	uint64_t overlay_zpos = immutable ? zcur : zmin;
 	if (overlay_zpos >= (uint64_t)data->primary_zpos) {
 		uint64_t target = overlay_zpos + 1;
-		if (data->primary_zpos_id == 0 || data->primary_zpos_immutable ||
-			target < data->primary_zmin || target > data->primary_zmax ||
-			set_plane_zpos(data, data->primary_id, data->primary_zpos_id, target) != 0) {
-			fprintf(stderr, "rtv-display: overlay plane cannot go below the primary (zpos)\n");
+		const char *reason = NULL;
+		if (data->primary_zpos_id == 0) {
+			reason = "primary has no zpos property";
+		} else if (data->primary_zpos_immutable) {
+			reason = "primary zpos is immutable";
+		} else if (target < data->primary_zmin || target > data->primary_zmax) {
+			reason = "target zpos out of primary range";
+		} else if (set_plane_zpos(data, data->primary_id, data->primary_zpos_id, target) != 0) {
+			reason = "zpos commit failed";
+		}
+		if (reason != NULL) {
+			fprintf(stderr, "rtv-display: overlay plane cannot go below the primary (zpos): %s (overlay zpos=%llu, primary zpos=%u range=%llu..%llu)\n",
+				reason, (unsigned long long)overlay_zpos, data->primary_zpos,
+				(unsigned long long)data->primary_zmin, (unsigned long long)data->primary_zmax);
 			return NULL;
 		}
 		fprintf(stderr, "rtv-display: raised primary plane zpos to %llu\n", (unsigned long long)target);
