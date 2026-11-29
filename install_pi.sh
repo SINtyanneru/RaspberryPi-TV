@@ -34,9 +34,11 @@ cat > /etc/systemd/system/raspberrypi-tv.service <<'EOF'
 [Unit]
 Description=RaspberryPi TV
 After=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=3
 
 [Service]
-Type=simple
+Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
 ExecStart=/usr/bin/java -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.0-full.jar
 Restart=on-failure
