@@ -29,6 +29,13 @@ cd "$INSTALL_DIR"
 mkdir -p /var/raspberrypi-tv
 mkdir -p /etc/raspberrypi_tv
 
+#ランタイムディレクトリはtmpfilesで用意する。複数ユニットでRuntimeDirectoryを共有すると、
+#1つを再起動したときにディレクトリごと消えて、残りのデーモンのソケットが見えなくなるため
+cat > /etc/tmpfiles.d/raspberrypi-tv.conf <<'EOF'
+d /run/raspberrypi-tv 0755 root root -
+EOF
+systemd-tmpfiles --create /etc/tmpfiles.d/raspberrypi-tv.conf
+
 #systemdデーモンのセットアップ（rootで実行する前提なのでUser=は指定しない）
 #音声用PipeWire一式:コアと同じXDG_RUNTIME_DIRで動かし、Pulse互換ソケットをサービス内から使えるようにする
 cat > /etc/systemd/system/raspberrypi-tv-pipewire.service <<'EOF'
@@ -39,7 +46,6 @@ Before=raspberrypi-tv.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/pipewire
-RuntimeDirectory=raspberrypi-tv
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 
@@ -57,7 +63,6 @@ Before=raspberrypi-tv.service
 Type=simple
 #WirePlumberはセッションD-Busが無いと起動直後に終了してしまうので、専用のバスを抱かせる
 ExecStart=/usr/bin/dbus-run-session -- /usr/bin/wireplumber
-RuntimeDirectory=raspberrypi-tv
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 
@@ -74,7 +79,6 @@ Before=raspberrypi-tv.service
 [Service]
 Type=simple
 ExecStart=/usr/bin/pipewire-pulse
-RuntimeDirectory=raspberrypi-tv
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 
@@ -92,7 +96,6 @@ Wants=raspberrypi-tv-pipewire.service raspberrypi-tv-wireplumber.service raspber
 Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
 ExecStart=/usr/bin/java -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.0-full.jar
-RuntimeDirectory=raspberrypi-tv
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 
