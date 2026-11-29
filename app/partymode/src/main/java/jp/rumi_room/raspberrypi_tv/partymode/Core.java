@@ -283,7 +283,7 @@ public class Core {
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
 		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
-		Indicate.get_g().drawString(pi.get_adder().getHostAddress(), title_x, adder_y);
+		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x, adder_y);
 
 		Indicate.redraw();
 	}
