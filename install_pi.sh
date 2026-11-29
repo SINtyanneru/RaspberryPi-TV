@@ -122,6 +122,21 @@ monitor.alsa.rules = [
         session.suspend-timeout-seconds = 0
       }
     }
+  },
+  {
+    #HDMIシンクはS16LE/48kHzに固定する(既定のS32LEだとvc4のMAI経由で無音になるため。
+    #speaker-testのplughw(S16LE変換)では鳴ることを実機で確認済み)
+    matches = [
+      {
+        node.name = "alsa_output.platform-fef00700.hdmi.hdmi-stereo"
+      }
+    ]
+    actions = {
+      update-props = {
+        audio.format = "S16LE"
+        audio.rate = 48000
+      }
+    }
   }
 ]
 EOF
