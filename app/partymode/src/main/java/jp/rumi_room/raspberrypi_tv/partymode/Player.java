@@ -56,6 +56,11 @@ public class Player {
 	private static AtomicReference<PlayerRequest> player_request = new AtomicReference<>(PlayerRequest.None);
 
 	private final static ObjectMapper OM = new ObjectMapper();
+
+	//音声の出力先(Pulseのデバイス名。動画再生とテストトーンで共用)
+	private final static String AUDIO_DEVICE = "partymode";
+	//テストパターンのテストトーン用ffmpegプロセス
+	private static AtomicReference<Process> tone_process = new AtomicReference<>(null);
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
 	private static AtomicReference<List<Map<String, Object>>> subtitle_list = new AtomicReference<>(new ArrayList<>());
 	private static AtomicInteger subtitle_selected = new AtomicInteger(-1);
@@ -238,7 +243,14 @@ public class Player {
 		//スキャン中なら通常再生に戻る
 		scan_rate.set(0);
 		Process process = playing_process.get();
-		if (process == null || paused.get() == false) return;
+		if (process == null) {
+			//何も再生していない時は、テストパターンのテストトーンを出す/止める
+			if (playing_id.get() == null) {
+				toggle_tone();
+			}
+			return;
+		}
+		if (paused.get() == false) return;
 
 		try {
 			new ProcessBuilder("kill", "-CONT", String.valueOf(process.pid())).start().waitFor();
@@ -248,9 +260,48 @@ public class Player {
 		}
 	}
 
+	//テストトーン(左500Hz・右600Hzのサイン波、振幅0.5)を出す/止める
+	private static void toggle_tone() {
+		Process process = tone_process.get();
+		if (process != null && process.isAlive()) {
+			stop_tone();
+			return;
+		}
+		try {
+			List<String> command = new ArrayList<>();
+			command.add("ffmpeg");
+			command.add("-f");
+			command.add("lavfi");
+			command.add("-i");
+			command.add("sine=frequency=500");
+			command.add("-f");
+			command.add("lavfi");
+			command.add("-i");
+			command.add("sine=frequency=600");
+			command.add("-filter_complex");
+			command.add("[0:a][1:a]amerge=inputs=2,volume=0.5[a]");
+			command.add("-map");
+			command.add("[a]");
+			command.add("-f");
+			command.add("pulse");
+			command.add(AUDIO_DEVICE);
+			Process tone = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.appendTo(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
+			tone_process.set(tone);
+		} catch (Exception ex) {
+		}
+	}
+
+	private static void stop_tone() {
+		Process process = tone_process.getAndSet(null);
+		if (process != null) {
+			process.destroyForcibly();
+		}
+	}
+
 	//停止する(再生中を落とし、待ちキューも空にする)
 	public static void stop() {
 		scan_rate.set(0);
+		stop_tone();
 		player_request.set(PlayerRequest.Stop);
 		jump_target_id.set(null);
 		play_wait_queue.clear();
@@ -530,8 +581,9 @@ public class Player {
 					put("TEXT", "ffmpeg起動: " + log_source);
 				}});
 
-				//再生が始まるのでテストパターンを止める
+				//再生が始まるのでテストパターンとテストトーンを止める
 				stop_pattern();
+				stop_tone();
 
 				//再生状態を公開する(SSEで配信するため)
 				scan_rate.set(0);
@@ -587,7 +639,7 @@ public class Player {
 					}
 					command.add("-f");
 					command.add("pulse");
-					command.add("partymode");
+					command.add(AUDIO_DEVICE);
 
 					play_position_ms.set(start_offset_ms);
 					notify_position();
