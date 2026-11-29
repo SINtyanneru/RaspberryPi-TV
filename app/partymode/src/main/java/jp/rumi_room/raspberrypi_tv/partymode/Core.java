@@ -238,12 +238,12 @@ public class Core {
 		int text_x = bar_x + bar_width + 10;
 
 		//ステップ表示(ステップごとの区切り。今のステップまで色が付く。少しづつは増えない)
-		int cell_area_width = bar_width + text_slot;
+		//セル内に文字は入れず、バーの右に母数\子数の分数表記を出す
+		String fraction_text = step_count + "\\" + step;
+		int fraction_slot = metrics.stringWidth(fraction_text) + 10;
+		int cell_area_width = bar_width + text_slot - fraction_slot;
 		int cell_gap = 4;
 		int cell_width = (cell_area_width - cell_gap * (step_count - 1)) / step_count;
-		Indicate.get_g().setFont(font.deriveFont(20.0f));
-		FontMetrics cell_metrics = Indicate.get_g().getFontMetrics();
-		int cell_text_y = overall_bar_y + (step_bar_height - cell_metrics.getHeight()) / 2 + cell_metrics.getAscent();
 		for (int s = 1; s <= step_count; s++) {
 			int cell_x = bar_x + (s - 1) * (cell_width + cell_gap);
 			if (s <= step) {
@@ -252,11 +252,10 @@ public class Core {
 				Indicate.get_g().setColor(Color.WHITE);
 			}
 			Indicate.get_g().fillRect(cell_x, overall_bar_y, cell_width, step_bar_height);
-			String cell_text = s + "ステップ目";
-			int cell_text_x = cell_x + (cell_width - cell_metrics.stringWidth(cell_text)) / 2;
-			Indicate.get_g().setColor(Color.BLACK);
-			Indicate.get_g().drawString(cell_text, cell_text_x, cell_text_y);
 		}
+		Indicate.get_g().setColor(Color.WHITE);
+		int fraction_y = overall_bar_y + (step_bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
+		Indicate.get_g().drawString(fraction_text, bar_x + cell_area_width + 10, fraction_y);
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 
 		//ステップ内バー
