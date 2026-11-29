@@ -473,6 +473,29 @@ public class Player {
 		return 0;
 	}
 
+	//ハードウェアデコード(h264_v4l2m2m)が使えるか判定する。
+	//映像がH.264で、かつ先頭30フレームを実際にデコードできたら使う。
+	//ライブは対象外(呼び出し側で判定済み)。
+	private static boolean check_hw_decode(PlayItem pi) {
+		try {
+			Process probe = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", pi.get_file_path().toString()).start();
+			BufferedReader probe_reader = new BufferedReader(new InputStreamReader(probe.getInputStream()));
+			String codec = probe_reader.readLine();
+			probe.waitFor();
+			if (codec == null || codec.trim().equals("h264") == false) {
+				return false;
+			}
+			Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", "h264_v4l2m2m", "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
+			if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
+				test.destroyForcibly();
+				return false;
+			}
+			return test.exitValue() == 0;
+		} catch (Exception ex) {
+			return false;
+		}
+	}
+
 	public static void main() {
 		//起動直後はまだ何も再生していないので、テストパターンを流しておく
 		start_pattern();
@@ -594,6 +617,12 @@ public class Player {
 				notify_position();
 				load_subtitles(pi);
 
+				//ハードウェアデコードを使うか決める(ローカルファイルのみ。先に試しデコードで確認する)
+				boolean use_hw_decode = false;
+				if (pi.get_live() == false) {
+					use_hw_decode = check_hw_decode(pi);
+				}
+
 				int exit_code = 0;
 				long start_offset_ms = 0;
 				while (true) {
@@ -614,6 +643,11 @@ public class Player {
 						}
 					} else {
 						command.add("-re");
+						if (use_hw_decode) {
+							//映像デコードをハードウェア(h264_v4l2m2m)へ逃がす
+							command.add("-c:v");
+							command.add("h264_v4l2m2m");
+						}
 						command.add("-i");
 						command.add(pi.get_file_path().toString());
 					}
@@ -689,6 +723,15 @@ public class Player {
 					if (seek_request_ms.get() >= 0) {
 						start_offset_ms = seek_request_ms.get();
 						seek_request_ms.set(-1);
+						continue;
+					}
+					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
+					if (use_hw_decode && exit_code != 0) {
+						use_hw_decode = false;
+						Main.send_message(new HashMap<>(){{
+							put("TYPE", "LOG");
+							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
+						}});
 						continue;
 					}
 					//自然に終わった(キュー上で次があり、ダウンロード済みなら続けて再生する)
