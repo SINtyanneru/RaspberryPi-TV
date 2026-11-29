@@ -830,6 +830,9 @@ public class Player {
 					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
 					if (hw_decoder != null && exit_code != 0) {
 						hw_decoder = null;
+						//失敗した位置から再開する(頭から再生し直すと、再生終了間際の
+						//異常終了で動画全体がリピート再生されたように見えるため)
+						start_offset_ms = play_position_ms.get();
 						Main.send_message(new HashMap<>(){{
 							put("TYPE", "LOG");
 							put("TEXT", "ハードウェアデコードに失敗したため、ソフトウェアデコードへ切り替えます");
