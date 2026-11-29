@@ -284,8 +284,9 @@ struct backend *backend_drm_create(const char *device, int request_width, int re
 //--- ハードウェアプレーン ---------------------------------------------------
 //オーバーレイプレーンをアトミックコミットで操作し、映像の合成と
 //リサイズを表示コントローラ（HVS）にやらせる。
-//プライマリ（UI）より下に置くため、zposをプライマリ未満に設定できる
-//場合だけ使う。できなければNULLを返し、ソフトウェア描画に落ちる。
+//プレーンはプライマリ（UIの面）より上に置く。vc4ではプライマリのzposが
+//0で固定され、下には置けないためである。プレーンより上のUIは、
+//上位キャンバス（最前面のARGBプレーン）へ別に描く。
 
 struct backend_plane {
 	struct drm_data *data;
@@ -425,7 +426,7 @@ static void discover_planes(struct drm_data *data) {
 	}
 }
 
-static int drm_plane_buffer_create(struct drm_data *data, struct drm_buffer *buffer, uint32_t width, uint32_t height) {
+static int drm_plane_buffer_create(struct drm_data *data, struct drm_buffer *buffer, uint32_t width, uint32_t height, uint32_t format) {
 	struct drm_mode_create_dumb create = {0};
 	create.width = width;
 	create.height = height;
@@ -440,7 +441,7 @@ static int drm_plane_buffer_create(struct drm_data *data, struct drm_buffer *buf
 	uint32_t handles[4] = {create.handle, 0, 0, 0};
 	uint32_t pitches[4] = {create.pitch, 0, 0, 0};
 	uint32_t offsets[4] = {0, 0, 0, 0};
-	if (drmModeAddFB2(data->fd, width, height, DRM_FORMAT_XBGR8888, handles, pitches, offsets, &buffer->fb_id, 0) != 0) {
+	if (drmModeAddFB2(data->fd, width, height, format, handles, pitches, offsets, &buffer->fb_id, 0) != 0) {
 		fprintf(stderr, "rtv-display: drmModeAddFB2 (plane) failed\n");
 		return -1;
 	}
@@ -489,22 +490,7 @@ static int plane_commit(struct backend_plane *plane, uint32_t fb_id) {
 	return result;
 }
 
-//プレーンのzposだけをアトミックコミットで変える（プライマリを上げるために使う）
-static int set_plane_zpos(struct drm_data *data, uint32_t plane_id, uint32_t zpos_prop_id, uint64_t value) {
-	drmModeAtomicReq *req = drmModeAtomicAlloc();
-	if (req == NULL) {
-		return -1;
-	}
-	drmModeAtomicAddProperty(req, plane_id, zpos_prop_id, value);
-	int result = drmModeAtomicCommit(data->fd, req, 0, NULL);
-	if (result != 0) {
-		fprintf(stderr, "rtv-display: failed to set plane %u zpos to %llu: %s\n", plane_id, (unsigned long long)value, strerror(errno));
-	}
-	drmModeAtomicFree(req);
-	return result;
-}
-
-struct backend_plane *backend_create_plane(struct backend *backend, uint32_t width, uint32_t height, uint8_t *pixels_out[2], uint32_t *stride_out) {
+static struct backend_plane *create_plane_internal(struct backend *backend, uint32_t width, uint32_t height, uint32_t format, uint8_t *pixels_out[2], uint32_t *stride_out) {
 	if (backend->kind != BACKEND_DRM) {
 		return NULL;
 	}
@@ -525,10 +511,9 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 		return NULL;
 	}
 	uint32_t plane_id = data->overlay_ids[slot];
-	//zposでプライマリより下に置ける場合だけ使う（UIが映像に隠れないように）。
-	//vc4ではプライマリのzposが0で、下に空きが無いことがある。その場合は
-	//プライマリ側のzposを上げて下に置けるようにする（プライマリの表示は
-	//レガシーなページ反転で行っており、zposの変更には影響しない）。
+	//プレーンはプライマリより上に置く。vc4ではプライマリのzposが0で固定され、
+	//下には置けないためである。プライマリ（ソフトウェア描画の面）より上の
+	//UIは、呼び出し側が上位キャンバスを用意してそちらへ描く。
 	uint64_t zmin = 0;
 	uint64_t zmax = 0;
 	uint64_t zcur = 0;
@@ -538,27 +523,20 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 		fprintf(stderr, "rtv-display: overlay plane has no zpos property\n");
 		return NULL;
 	}
-	uint64_t overlay_zpos = immutable ? zcur : zmin;
-	if (overlay_zpos >= (uint64_t)data->primary_zpos) {
-		uint64_t target = overlay_zpos + 1;
-		const char *reason = NULL;
-		if (data->primary_zpos_id == 0) {
-			reason = "primary has no zpos property";
-		} else if (data->primary_zpos_immutable) {
-			reason = "primary zpos is immutable";
-		} else if (target < data->primary_zmin || target > data->primary_zmax) {
-			reason = "target zpos out of primary range";
-		} else if (set_plane_zpos(data, data->primary_id, data->primary_zpos_id, target) != 0) {
-			reason = "zpos commit failed";
+	uint64_t overlay_zpos;
+	if (immutable) {
+		overlay_zpos = zcur;
+	} else {
+		overlay_zpos = (uint64_t)data->primary_zpos + 1;
+		if (overlay_zpos < zmin) {
+			overlay_zpos = zmin;
 		}
-		if (reason != NULL) {
-			fprintf(stderr, "rtv-display: overlay plane cannot go below the primary (zpos): %s (overlay zpos=%llu, primary zpos=%u range=%llu..%llu)\n",
-				reason, (unsigned long long)overlay_zpos, data->primary_zpos,
-				(unsigned long long)data->primary_zmin, (unsigned long long)data->primary_zmax);
-			return NULL;
-		}
-		fprintf(stderr, "rtv-display: raised primary plane zpos to %llu\n", (unsigned long long)target);
-		data->primary_zpos = (uint32_t)target;
+	}
+	if (overlay_zpos <= (uint64_t)data->primary_zpos || overlay_zpos > zmax) {
+		fprintf(stderr, "rtv-display: overlay plane cannot go above the primary (zpos): overlay zpos=%llu, primary zpos=%u, overlay range=%llu..%llu\n",
+			(unsigned long long)overlay_zpos, data->primary_zpos,
+			(unsigned long long)zmin, (unsigned long long)zmax);
+		return NULL;
 	}
 	struct backend_plane *plane = calloc(1, sizeof(*plane));
 	plane->data = data;
@@ -587,8 +565,8 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 		free(plane);
 		return NULL;
 	}
-	if (drm_plane_buffer_create(data, &plane->buffers[0], width, height) != 0 ||
-		drm_plane_buffer_create(data, &plane->buffers[1], width, height) != 0) {
+	if (drm_plane_buffer_create(data, &plane->buffers[0], width, height, format) != 0 ||
+		drm_plane_buffer_create(data, &plane->buffers[1], width, height, format) != 0) {
 		drm_buffer_destroy(data, &plane->buffers[0]);
 		drm_buffer_destroy(data, &plane->buffers[1]);
 		free(plane);
@@ -601,6 +579,19 @@ struct backend_plane *backend_create_plane(struct backend *backend, uint32_t wid
 	fprintf(stderr, "rtv-display: hardware plane %u assigned (source %ux%u, zpos %llu)\n",
 		plane_id, width, height, (unsigned long long)plane->zpos_value);
 	return plane;
+}
+
+struct backend_plane *backend_create_plane(struct backend *backend, uint32_t width, uint32_t height, uint8_t *pixels_out[2], uint32_t *stride_out) {
+	return create_plane_internal(backend, width, height, DRM_FORMAT_XBGR8888, pixels_out, stride_out);
+}
+
+//上位キャンバス: 画面全体のARGBプレーン。映像プレーンよりさらに上に出す
+//UIはこちらへ描く（呼び出し側が透明クリア＋プリマルチプライド合成で描く）。
+struct backend_plane *backend_create_top_canvas(struct backend *backend, uint8_t *pixels_out[2], uint32_t *stride_out) {
+	if (backend->kind != BACKEND_DRM) {
+		return NULL;
+	}
+	return create_plane_internal(backend, (uint32_t)backend->width, (uint32_t)backend->height, DRM_FORMAT_ARGB8888, pixels_out, stride_out);
 }
 
 int backend_plane_set_geometry(struct backend *backend, struct backend_plane *plane, int x, int y, int width, int height) {
@@ -621,10 +612,7 @@ int backend_plane_set_layer(struct backend *backend, struct backend_plane *plane
 		return -1;
 	}
 	struct drm_data *data = plane->data;
-	if (data->primary_zpos == 0) {
-		return -1;
-	}
-	uint64_t value = (uint64_t)data->primary_zpos - 1 - (uint64_t)layer;
+	uint64_t value = (uint64_t)data->primary_zpos + 1 + (uint64_t)layer;
 	if (value < plane->zpos_min || value > plane->zpos_max) {
 		return -1;
 	}
@@ -701,6 +689,13 @@ int backend_plane_set_layer(struct backend *backend, struct backend_plane *plane
 	(void)plane;
 	(void)layer;
 	return -1;
+}
+
+struct backend_plane *backend_create_top_canvas(struct backend *backend, uint8_t *pixels_out[2], uint32_t *stride_out) {
+	(void)backend;
+	(void)pixels_out;
+	(void)stride_out;
+	return NULL;
 }
 
 int backend_plane_flip(struct backend *backend, struct backend_plane *plane, const uint8_t *pixels) {
