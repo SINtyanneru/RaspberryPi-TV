@@ -157,14 +157,7 @@ public class Core {
 		}));
 
 		//トップメニュー初期化
-		topmenu_category.add(new TopMenuCategory("SETTING", "設定", new ArrayList<>(){{
-			add(new TopMenuItem("WHAT", "これについて", Optional.empty()));
-			add(new TopMenuItem("UPDATE", "アップデート", Optional.of(new Runnable() {
-				@Override
-				public void run() {
-					exit_to_console();
-				}
-			})));
+		topmenu_category.add(new TopMenuCategory("POWER", "電源", new ArrayList<>(){{
 			add(new TopMenuItem("EXIT_CORE", "ラズパイTVを終了", Optional.of(new Runnable() {
 				@Override
 				public void run() {
@@ -184,10 +177,19 @@ public class Core {
 				}
 			})));
 		}}));
+		topmenu_category.add(new TopMenuCategory("SETTING", "設定", new ArrayList<>(){{
+			add(new TopMenuItem("WHAT", "これについて", Optional.empty()));
+			add(new TopMenuItem("UPDATE", "アップデート", Optional.of(new Runnable() {
+				@Override
+				public void run() {
+					exit_to_console();
+				}
+			})));
+		}}));
 		topmenu_category.add(new TopMenuCategory("APP", "アプリ", new ArrayList<>()));
 
 		for (AppInfo app : App.get_list()) {
-			topmenu_category.get(1).item_list().add(new TopMenuItem("APP-" + app.id(), app.name(), Optional.of(new Runnable() {
+			topmenu_category.get(2).item_list().add(new TopMenuItem("APP-" + app.id(), app.name(), Optional.of(new Runnable() {
 					@Override
 					public void run() {
 						try {
