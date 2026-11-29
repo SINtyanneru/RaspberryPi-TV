@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -88,6 +89,12 @@ struct display_object {
 	uint64_t radius;
 	uint64_t size;
 	char *text;
+	//テキスト用: ラスタライズ済みカバレッジのキャッシュ（毎フレームFreeTypeで描き直すと重いので保持する）
+	uint8_t *text_cache;
+	int text_cache_width;
+	int text_cache_height;
+	int64_t text_cache_dx;	//オブジェクトのxからキャッシュ左端までのずれ
+	uint64_t text_cache_font_size;	//キャッシュを作ったときのフォントサイズ
 	uint64_t src_width;
 	uint64_t src_height;
 	//フレームバッファー用: 映像受け入れソケットとダブルバッファ
@@ -101,6 +108,12 @@ struct display_object {
 	size_t frame_size;
 	size_t frame_received;
 	int has_frame;
+	//フレームバッファー用: 受け取り専用スレッド。描画の速さに関係なく読み続けるので、
+	//書き込み側（ffmpeg）は描画待ちで止まらない。表示が追いつかないフレームは上書きされる
+	pthread_t reader_thread;
+	int reader_active;
+	int disconnect_pending;	//スレッド側が切断を検知した（後始末はイベントループ側）
+	int frame_dirty;	//まだ表示していない新しいフレームがある
 	//フレームバッファー用: 1なら画素ごとのアルファで合成する
 	//（ハードウェアプレーンは使わず、ソフトウェア描画になる）
 	int fb_alpha;
@@ -118,6 +131,9 @@ struct display_object {
 	uint8_t a;
 	struct wl_list link;
 };
+
+static void text_cache_clear(struct display_object *object);
+static void update_framebuffer_planes(struct server *server);
 
 struct server {
 	struct wl_display *display;
@@ -137,6 +153,10 @@ struct server {
 	size_t in_length;
 	//再描画の予約（タイマー）。NULLでなければ予約済み
 	struct wl_event_source *render_timer_source;
+	//フレームバッファー受け取りスレッドとの連携（表裏バッファの入れ替え保護と起床パイプ）
+	pthread_mutex_t frame_mutex;
+	int wakeup_fd[2];
+	struct wl_event_source *wakeup_source;
 	//分割描画（ハードウェアプレーン使用時）。プレーンはプライマリ面より上に
 	//置くため、境界（最も下のプレーンFB）より上のオブジェクトは上位キャンバス
 	//（最前面のARGBプレーン）へ描き、それ以外は通常のプライマリ面へ描く
@@ -523,7 +543,8 @@ static uint32_t utf8_decode(const uint8_t **cursor) {
 	return cp;
 }
 
-static void draw_text(struct server *server, struct display_object *object) {
+//テキストをその場でラスタライズして描く（キャッシュが作れない場合の予備）
+static void draw_text_direct(struct server *server, struct display_object *object) {
 	if (object->text == NULL || object->size == 0) {
 		return;
 	}
@@ -562,6 +583,121 @@ static void draw_text(struct server *server, struct display_object *object) {
 		pen_x += glyph->advance.x >> 6;
 	}
 }
+
+//テキストを一度だけラスタライズして、カバレッジ（0-255）のキャッシュを作る。成功したら1
+static int build_text_cache(struct server *server, struct display_object *object, uint64_t size) {
+	FT_Face face = server->ft_face;
+	FT_Set_Pixel_Sizes(face, 0, (FT_UInt)size);
+	int64_t ascender = face->size->metrics.ascender >> 6;
+	int64_t descender = face->size->metrics.descender >> 6;
+	int64_t height = ascender - descender;
+	if (height <= 0) {
+		return 0;
+	}
+	//1パス目: 描画範囲（左端と右端）を求める
+	int64_t pen_x = 0;
+	int64_t min_x = 0;
+	int64_t max_x = 0;
+	int found = 0;
+	const uint8_t *cursor = (const uint8_t *)object->text;
+	while (*cursor != '\0') {
+		uint32_t cp = utf8_decode(&cursor);
+		if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
+			continue;
+		}
+		FT_GlyphSlot glyph = face->glyph;
+		int64_t gx = pen_x + glyph->bitmap_left;
+		int64_t gx2 = gx + (int64_t)glyph->bitmap.width;
+		if (found == 0 || gx < min_x) {
+			min_x = gx;
+		}
+		if (found == 0 || gx2 > max_x) {
+			max_x = gx2;
+		}
+		found = 1;
+		pen_x += glyph->advance.x >> 6;
+	}
+	int64_t width = max_x - min_x;
+	//異常に大きいキャッシュは作らない（その場描画に倒す）
+	if (width < 0 || width > 8192 || height > 2048 || width * height > 16777216) {
+		return 0;
+	}
+	uint8_t *cache = calloc((size_t)(width > 0 ? width : 1) * (size_t)height, 1);
+	if (cache == NULL) {
+		return 0;
+	}
+	//2パス目: グリフのカバレッジを重ねる（重なりは最大値を取る）
+	cursor = (const uint8_t *)object->text;
+	pen_x = 0;
+	while (*cursor != '\0') {
+		uint32_t cp = utf8_decode(&cursor);
+		if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
+			continue;
+		}
+		FT_GlyphSlot glyph = face->glyph;
+		FT_Bitmap *bitmap = &glyph->bitmap;
+		int64_t gx = pen_x + glyph->bitmap_left - min_x;
+		int64_t gy = ascender - glyph->bitmap_top;
+		for (unsigned int row = 0; row < bitmap->rows; row++) {
+			int64_t cy = gy + (int64_t)row;
+			if (cy < 0 || cy >= height) {
+				continue;
+			}
+			for (unsigned int col = 0; col < bitmap->width; col++) {
+				int64_t cx = gx + (int64_t)col;
+				if (cx < 0 || cx >= width) {
+					continue;
+				}
+				uint8_t coverage = bitmap->buffer[row * (unsigned int)bitmap->pitch + col];
+				uint8_t *dst = &cache[cy * width + cx];
+				if (coverage > *dst) {
+					*dst = coverage;
+				}
+			}
+		}
+		pen_x += glyph->advance.x >> 6;
+	}
+	object->text_cache = cache;
+	object->text_cache_width = (int)width;
+	object->text_cache_height = (int)height;
+	object->text_cache_dx = min_x;
+	object->text_cache_font_size = size;
+	return 1;
+}
+
+static void draw_text(struct server *server, struct display_object *object) {
+	if (object->text == NULL || object->size == 0) {
+		return;
+	}
+	if (!ensure_font(server)) {
+		return;
+	}
+	uint64_t size = object->size;
+	if (size > 2048) {
+		size = 2048;
+	}
+	if (object->text_cache == NULL || object->text_cache_font_size != size) {
+		text_cache_clear(object);
+		if (build_text_cache(server, object, size) == 0) {
+			//キャッシュを作れない場合は従来どおりその場で描く
+			draw_text_direct(server, object);
+			return;
+		}
+	}
+	//キャッシュを貼る（キャッシュの上端はオブジェクトのy、左端はx+dx）
+	int64_t base_x = sat_coord(object->x) + object->text_cache_dx;
+	int64_t base_y = sat_coord(object->y);
+	for (int row = 0; row < object->text_cache_height; row++) {
+		for (int col = 0; col < object->text_cache_width; col++) {
+			uint8_t coverage = object->text_cache[row * object->text_cache_width + col];
+			if (coverage == 0) {
+				continue;
+			}
+			uint8_t alpha = (uint8_t)((uint32_t)object->a * coverage / 0xFF);
+			blend_pixel(server, base_x + col, base_y + row, object->r, object->g, object->b, alpha);
+		}
+	}
+}
 #else
 static int ensure_font(struct server *server) {
 	(void)server;
@@ -582,6 +718,10 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 	if (object->width == 0 || object->height == 0 || object->src_width == 0 || object->src_height == 0) {
 		return;
 	}
+	//表示に使う表バッファを取り出す（入れ替えだけMutexで守る。中身は受け取りスレッドに上書きされ得る）
+	pthread_mutex_lock(&server->frame_mutex);
+	uint8_t *frame_front = object->frame_front;
+	pthread_mutex_unlock(&server->frame_mutex);
 	//原点は切り取らずに保持する（ソース座標の対応付けに使う）
 	int64_t x0 = sat_coord(object->x);
 	int64_t y0 = sat_coord(object->y);
@@ -594,16 +734,48 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 	int64_t cy0 = y0 < 0 ? 0 : y0;
 	int64_t cx1 = x1 > width ? width : x1;
 	int64_t cy1 = y1 > height ? height : y1;
-	if (object->plane == NULL && object->has_frame && object->frame_front != NULL &&
+	if (object->plane != NULL) {
+		//映像はハードウェアプレーン側にある。プライマリ側は透明にして透かすだけなので、行ごとに0で埋める
+		for (int64_t y = cy0; y < cy1; y++) {
+			memset(&backend->pixels[y * width + cx0], 0, (size_t)(cx1 - cx0) * 4);
+		}
+		return;
+	}
+	if (object->plane == NULL && object->has_frame && frame_front != NULL &&
 		!object->fb_alpha &&
 		object->width == object->src_width && object->height == object->src_height) {
 		//1:1表示の高速パス: 画素ごとの割り算をやめて、行ごとに流し込む
 		for (int64_t y = cy0; y < cy1; y++) {
-			const uint32_t *src_row = (const uint32_t *)object->frame_front + (size_t)(y - y0) * object->src_width + (size_t)(cx0 - x0);
+			const uint32_t *src_row = (const uint32_t *)frame_front + (size_t)(y - y0) * object->src_width + (size_t)(cx0 - x0);
 			uint32_t *dst_row = &backend->pixels[y * width + cx0];
 			int64_t count = cx1 - cx0;
 			for (int64_t x = 0; x < count; x++) {
 				dst_row[x] = src_row[x] | 0xFF000000;
+			}
+		}
+		return;
+	}
+	if (object->plane == NULL && object->has_frame && frame_front != NULL &&
+		object->fb_alpha &&
+		object->width == object->src_width && object->height == object->src_height) {
+		//1:1表示の高速パス(アルファ有効): 座標の割り算をやめ、完全透明な画素は読み飛ばす。
+		//字幕のように大半が透明なフレームでは、従来パス(画素ごとの割り算+合成)が支配的だった
+		for (int64_t y = cy0; y < cy1; y++) {
+			const uint32_t *src_row = (const uint32_t *)frame_front + (size_t)(y - y0) * object->src_width + (size_t)(cx0 - x0);
+			uint32_t *dst_row = &backend->pixels[y * width + cx0];
+			int64_t count = cx1 - cx0;
+			for (int64_t x = 0; x < count; x++) {
+				uint32_t src = src_row[x];
+				uint32_t a = src >> 24;
+				if (a == 0) {
+					continue;
+				}
+				if (a == 0xFF) {
+					//完全不透明なら合成結果は元の画素そのもの（premul側でも同じ）
+					dst_row[x] = src | 0xFF000000;
+					continue;
+				}
+				blend_pixel(server, cx0 + x, y, (uint8_t)(src >> 16), (uint8_t)(src >> 8), (uint8_t)src, (uint8_t)a);
 			}
 		}
 		return;
@@ -618,7 +790,7 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 				*dst = 0;
 				continue;
 			}
-			if (!object->has_frame || object->frame_front == NULL) {
+			if (!object->has_frame || frame_front == NULL) {
 				if (object->fb_alpha) {
 					//アルファ有効時は、映像が来る前は透明（下を透かす）
 					continue;
@@ -628,7 +800,7 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 				continue;
 			}
 			uint64_t sx = (uint64_t)(x - x0) * object->src_width / object->width;
-			uint32_t src = ((const uint32_t *)object->frame_front)[sy * object->src_width + sx];
+			uint32_t src = ((const uint32_t *)frame_front)[sy * object->src_width + sx];
 			if (object->fb_alpha) {
 				//BGRAのアルファで下と合成する
 				blend_pixel(server, x, y,
@@ -734,6 +906,8 @@ static void render(struct server *server) {
 		//初期化コマンド前は画面が無い
 		return;
 	}
+	//プレーン表示のフレームバッファーは、新しいフレームをここでプレーンへ移す
+	update_framebuffer_planes(server);
 	struct backend *backend = server->backend;
 	int width = backend->width;
 	int height = backend->height;
@@ -1140,7 +1314,23 @@ static void framebuffer_socket_path(struct display_object *object, char *buffer,
 }
 
 //ソケットとフレームバッファを片付ける（どの種類のオブジェクトに呼んでも安全）。
+//受け取りスレッドを止めて合流する（スレッドがフレームバッファを触らなくなるまで待つ）
+static void framebuffer_stop_reader(struct display_object *object) {
+	if (object->reader_active == 0) {
+		return;
+	}
+	if (object->client_fd >= 0) {
+		//read()で待っているスレッドを起こす（closeだけでは起きないことがある）
+		shutdown(object->client_fd, SHUT_RDWR);
+	}
+	pthread_join(object->reader_thread, NULL);
+	object->reader_active = 0;
+	object->disconnect_pending = 0;
+}
+
 static void framebuffer_close(struct display_object *object) {
+	//受け取りスレッドが走っていたら、バッファ解放より先に止める
+	framebuffer_stop_reader(object);
 	if (object->plane != NULL) {
 		if (object->server != NULL && object->server->backend != NULL) {
 			backend_destroy_plane(object->server->backend, object->plane);
@@ -1177,6 +1367,8 @@ static void framebuffer_close(struct display_object *object) {
 }
 
 static void framebuffer_disconnect_client(struct display_object *object) {
+	//受け取りスレッドが走っていたら止める（切断検知で既に終わっている場合も合流する）
+	framebuffer_stop_reader(object);
 	if (object->client_source != NULL) {
 		wl_event_source_remove(object->client_source);
 		object->client_source = NULL;
@@ -1186,68 +1378,117 @@ static void framebuffer_disconnect_client(struct display_object *object) {
 		object->client_fd = -1;
 	}
 	object->frame_received = 0;
+	object->frame_dirty = 0;
 }
 
 static void refresh_framebuffer_layers(struct server *server);
 
-static int framebuffer_client_callback(int fd, uint32_t mask, void *data) {
-	struct display_object *object = data;
-	if (object->frame_back == NULL || object->frame_size == 0) {
-		return 0;
+//受け取りスレッドからイベントループを起こす（パイプへ1バイト書くだけ。満杯なら既に起床予定）
+static void framebuffer_wakeup(struct server *server) {
+	if (server->wakeup_fd[1] >= 0) {
+		ssize_t n = write(server->wakeup_fd[1], "x", 1);
+		(void)n;
 	}
+}
+
+//フレームバッファーの受け取り専用スレッド。描画の速さに関係なく、来たフレームを
+//読み切って表バッファへ入れ替える。表示が追いつかないフレームは次のフレームに
+//上書きされるだけで、書き込み側（ffmpeg）は決して待たされない。
+//その代わり、表示側が合成中のバッファを上書きすることがあり、映像に
+//ブロックノイズ（一部だけ新しいフレーム）が入ることがある（本人の了承済み）。
+static void *framebuffer_reader_main(void *data) {
+	struct display_object *object = data;
+	struct server *server = object->server;
 	for (;;) {
-		ssize_t n = read(fd, object->frame_back + object->frame_received, object->frame_size - object->frame_received);
-		if (n > 0) {
-			object->frame_received += (size_t)n;
-			if (object->frame_received == object->frame_size) {
-				//1フレーム揃ったので表と入れ替えて表示する
-				uint8_t *tmp = object->frame_front;
-				object->frame_front = object->frame_back;
-				object->frame_back = tmp;
-				object->frame_received = 0;
-				object->has_frame = 1;
-				if (object->plane != NULL && object->server->backend != NULL) {
-					//プレーンの裏バッファへ行ごとにコピーしてフリップする。
-					//合成とリサイズは表示コントローラがやるので、全体の再描画はしない。
-					uint8_t *dst = object->plane_pixels[object->plane_next];
-					for (uint64_t row = 0; row < object->src_height; row++) {
-						memcpy(dst + row * object->plane_stride,
-							object->frame_front + row * object->src_width * 4,
-							(size_t)object->src_width * 4);
-					}
-					int flip_result = backend_plane_flip(object->server->backend, object->plane, dst);
-					if (flip_result == 0) {
-						object->plane_next ^= 1;
-					} else if (flip_result == -EBUSY || flip_result == -EAGAIN) {
-						//前のフリップがまだ垂直帰線待ちなだけ。一時的な失敗なのでプレーンは維持し、このフレームは捨てる
-					} else {
-						fprintf(stderr, "rtv-display: framebuffer %llu: plane flip failed; falling back to software rendering\n", (unsigned long long)object->id);
-						backend_destroy_plane(object->server->backend, object->plane);
-						object->plane = NULL;
-						object->plane_layer = -1;
-						refresh_framebuffer_layers(object->server);
-						schedule_render(object->server);
-					}
-				} else {
-					schedule_render(object->server);
-				}
+		while (object->frame_received < object->frame_size) {
+			ssize_t n = read(object->client_fd, object->frame_back + object->frame_received, object->frame_size - object->frame_received);
+			if (n > 0) {
+				object->frame_received += (size_t)n;
+				continue;
 			}
+			if (n < 0 && errno == EINTR) {
+				continue;
+			}
+			//切断またはエラー。後始末はイベントループ側に任せて終わる
+			object->disconnect_pending = 1;
+			framebuffer_wakeup(server);
+			return NULL;
+		}
+		//1フレーム揃ったので表と入れ替える
+		pthread_mutex_lock(&server->frame_mutex);
+		uint8_t *tmp = object->frame_front;
+		object->frame_front = object->frame_back;
+		object->frame_back = tmp;
+		object->frame_received = 0;
+		object->has_frame = 1;
+		object->frame_dirty = 1;
+		pthread_mutex_unlock(&server->frame_mutex);
+		framebuffer_wakeup(server);
+	}
+}
+
+//起床パイプのコールバック（イベントループ側）。切断の後始末と、再描画の予約をする
+static int framebuffer_wakeup_callback(int fd, uint32_t mask, void *data) {
+	struct server *server = data;
+	uint8_t buf[64];
+	ssize_t n = read(fd, buf, sizeof(buf));
+	(void)n;
+	int need_render = 0;
+	struct display_object *object;
+	wl_list_for_each(object, &server->objects, link) {
+		if (object->type != OBJECT_TYPE_FRAMEBUFFER) {
 			continue;
 		}
-		if (n == 0) {
-			//切断。最後のフレームは表示したままにする。
+		if (object->disconnect_pending) {
+			//最後のフレームは表示したままにする
 			fprintf(stderr, "rtv-display: framebuffer %llu: producer disconnected\n", (unsigned long long)object->id);
 			framebuffer_disconnect_client(object);
-			return 0;
-		}
-		if (errno == EINTR) {
 			continue;
 		}
-		if (errno == EAGAIN || errno == EWOULDBLOCK) {
-			return 0;
+		if (object->frame_dirty) {
+			need_render = 1;
 		}
-		framebuffer_disconnect_client(object);
-		return 0;
+	}
+	if (need_render) {
+		schedule_render(server);
+	}
+	return 0;
+}
+
+//プレーン付きフレームバッファーに新しいフレームがあれば、プレーンへ移してフリップする（描画の先頭で呼ぶ）
+static void update_framebuffer_planes(struct server *server) {
+	struct display_object *object;
+	wl_list_for_each(object, &server->objects, link) {
+		if (object->type != OBJECT_TYPE_FRAMEBUFFER || object->plane == NULL || object->frame_dirty == 0) {
+			continue;
+		}
+		object->frame_dirty = 0;
+		//合成対象のバッファを取り出す（入れ替えだけMutexで守る。中身は上書きされ得る）
+		pthread_mutex_lock(&server->frame_mutex);
+		uint8_t *frame = object->frame_front;
+		pthread_mutex_unlock(&server->frame_mutex);
+		if (frame == NULL) {
+			continue;
+		}
+		uint8_t *dst = object->plane_pixels[object->plane_next];
+		for (uint64_t row = 0; row < object->src_height; row++) {
+			memcpy(dst + row * object->plane_stride,
+				frame + row * object->src_width * 4,
+				(size_t)object->src_width * 4);
+		}
+		int flip_result = backend_plane_flip(server->backend, object->plane, dst);
+		if (flip_result == 0) {
+			object->plane_next ^= 1;
+		} else if (flip_result == -EBUSY || flip_result == -EAGAIN) {
+			//前のフリップがまだ垂直帰線待ちなだけ。このフレームは捨ててプレーンは維持する
+		} else {
+			fprintf(stderr, "rtv-display: framebuffer %llu: plane flip failed; falling back to software rendering\n", (unsigned long long)object->id);
+			backend_destroy_plane(server->backend, object->plane);
+			object->plane = NULL;
+			object->plane_layer = -1;
+			refresh_framebuffer_layers(server);
+			schedule_render(server);
+		}
 	}
 }
 
@@ -1257,16 +1498,30 @@ static int framebuffer_listen_callback(int fd, uint32_t mask, void *data) {
 	if (client < 0) {
 		return 0;
 	}
-	int flags = fcntl(client, F_GETFL, 0);
-	fcntl(client, F_SETFL, flags | O_NONBLOCK);
 	fcntl(client, F_SETFD, FD_CLOEXEC);
 	//接続は1つだけ。前の接続があれば切る。
 	if (object->client_fd >= 0) {
 		framebuffer_disconnect_client(object);
 	}
 	object->client_fd = client;
-	struct wl_event_loop *loop = wl_display_get_event_loop(object->server->display);
-	object->client_source = wl_event_loop_add_fd(loop, client, WL_EVENT_READABLE, framebuffer_client_callback, object);
+	object->frame_received = 0;
+	object->disconnect_pending = 0;
+	object->frame_dirty = 0;
+	//受け取りは専用スレッドで行う（このfdはブロッキングのままにする）
+	if (object->frame_back == NULL || object->frame_size == 0) {
+		fprintf(stderr, "rtv-display: framebuffer %llu: no frame buffer; producer rejected\n", (unsigned long long)object->id);
+		close(client);
+		object->client_fd = -1;
+		return 0;
+	}
+	object->reader_active = 1;
+	if (pthread_create(&object->reader_thread, NULL, framebuffer_reader_main, object) != 0) {
+		fprintf(stderr, "rtv-display: framebuffer %llu: failed to start reader thread\n", (unsigned long long)object->id);
+		object->reader_active = 0;
+		close(client);
+		object->client_fd = -1;
+		return 0;
+	}
 	fprintf(stderr, "rtv-display: framebuffer %llu: producer connected\n", (unsigned long long)object->id);
 	return 0;
 }
@@ -1302,6 +1557,10 @@ static int framebuffer_setup(struct server *server, struct display_object *objec
 	}
 	size_t frame_size = (size_t)object->src_width * (size_t)object->src_height * 4;
 	if (object->frame_size != frame_size) {
+		//受け取りスレッドが走っている間にバッファを作り直すと危ないので、先に切断する
+		if (object->reader_active) {
+			framebuffer_disconnect_client(object);
+		}
 		free(object->frame_front);
 		free(object->frame_back);
 		object->frame_front = malloc(frame_size);
@@ -1570,8 +1829,18 @@ static void apply_color(struct display_object *object, const uint8_t *color) {
 	object->a = color[3];
 }
 
+//テキストのラスタライズキャッシュを捨てる（文字列やサイズが変わったら作り直す）
+static void text_cache_clear(struct display_object *object) {
+	free(object->text_cache);
+	object->text_cache = NULL;
+	object->text_cache_width = 0;
+	object->text_cache_height = 0;
+	object->text_cache_font_size = 0;
+}
+
 //テキストオブジェクトの文字列を差し替える（dataがNULLなら解放だけ）。
 static void set_object_text(struct display_object *object, const uint8_t *data, uint8_t size) {
+	text_cache_clear(object);
 	free(object->text);
 	object->text = NULL;
 	if (data == NULL) {
@@ -1796,6 +2065,7 @@ static uint8_t handle_command(struct server *server, uint8_t command, struct pro
 		int was_framebuffer = object->type == OBJECT_TYPE_FRAMEBUFFER;
 		wl_list_remove(&object->link);
 		framebuffer_close(object);
+		text_cache_clear(object);
 		free(object->text);
 		free(object);
 		if (was_framebuffer) {
@@ -1815,6 +2085,7 @@ static uint8_t handle_command(struct server *server, uint8_t command, struct pro
 		wl_list_for_each_safe(object, tmp, &server->objects, link) {
 			wl_list_remove(&object->link);
 			framebuffer_close(object);
+			text_cache_clear(object);
 			free(object->text);
 			free(object);
 		}
@@ -1974,6 +2245,19 @@ int main(int argc, char **argv) {
 	}
 	struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
 	wl_event_loop_add_fd(loop, STDIN_FILENO, WL_EVENT_READABLE, stdin_callback, &server);
+	//フレームバッファー受け取りスレッドとの連携（起床パイプとバッファ入れ替え用Mutex）
+	pthread_mutex_init(&server.frame_mutex, NULL);
+	if (pipe(server.wakeup_fd) == 0) {
+		fcntl(server.wakeup_fd[0], F_SETFL, O_NONBLOCK);
+		fcntl(server.wakeup_fd[1], F_SETFL, O_NONBLOCK);
+		fcntl(server.wakeup_fd[0], F_SETFD, FD_CLOEXEC);
+		fcntl(server.wakeup_fd[1], F_SETFD, FD_CLOEXEC);
+		server.wakeup_source = wl_event_loop_add_fd(loop, server.wakeup_fd[0], WL_EVENT_READABLE, framebuffer_wakeup_callback, &server);
+	} else {
+		server.wakeup_fd[0] = -1;
+		server.wakeup_fd[1] = -1;
+		fprintf(stderr, "rtv-display: wakeup pipe failed\n");
+	}
 	fprintf(stderr, "rtv-display: listening on %s (%dx%d, backend %s, waiting for init command)\n", name, width, height, backend_name);
 	wl_display_run(server.display);
 	wl_display_destroy(server.display);
