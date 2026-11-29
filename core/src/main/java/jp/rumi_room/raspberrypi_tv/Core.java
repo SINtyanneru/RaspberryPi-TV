@@ -165,7 +165,6 @@ public class Core {
 					exit_to_console();
 				}
 			})));
-			add(new TopMenuItem("OPEN_SHELL", "シェルを開く", Optional.empty()));
 			add(new TopMenuItem("EXIT_CORE", "ラズパイTVを終了", Optional.of(new Runnable() {
 				@Override
 				public void run() {
