@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.Consumer;
 
@@ -36,6 +37,9 @@ public class HTTPServer {
 
 	private static CountDownLatch cdl = new CountDownLatch(1);
 
+	//接続中のSSEクライアント(ダウンロード進捗など、キューの変化以外でもplayqueueを送るために保持する)
+	private static List<SseClient> sse_client_list = new CopyOnWriteArrayList<>();
+
 	//キューの一覧をJSON文字列で組み立てる(/api/queueとSSEのplayqueueで共用)
 	private static String build_queue_json() throws JsonProcessingException {
 		List<Map<String, Object>> queue_list = new ArrayList<>();
@@ -55,6 +59,11 @@ public class HTTPServer {
 			queue.put("CONTENTS_TITLE", title);
 			queue.put("CONTENTS_AUTHOR", pi.get_author());
 			queue.put("LIVE", pi.get_live());
+			queue.put("DOWNLOADED", pi.get_downloaded());
+			queue.put("ERROR", pi.get_error());
+			queue.put("DOWNLOAD_STEP", pi.get_download_step());
+			queue.put("DOWNLOAD_STEP_COUNT", pi.get_download_step_count());
+			queue.put("DOWNLOAD_PROGRESS", pi.get_download_progress());
 			queue_list.add(queue);
 		}
 
@@ -79,6 +88,13 @@ public class HTTPServer {
 		try {
 			client.sendEvent("playqueue", build_queue_json());
 		} catch (Exception ex) {
+		}
+	}
+
+	//接続中の全クライアントへキューの一覧を送る(ダウンロード進捗の変化などで使う)
+	public static void broadcast_playqueue() {
+		for (SseClient client : sse_client_list) {
+			send_playqueue(client);
 		}
 	}
 
@@ -412,6 +428,13 @@ public class HTTPServer {
 			@Override
 			public void accept(SseClient client) {
 				client.keepAlive();
+				sse_client_list.add(client);
+				client.onClose(new Runnable() {
+					@Override
+					public void run() {
+						sse_client_list.remove(client);
+					}
+				});
 				client.sendEvent("init", "hello");
 
 				final ObservableList.ChangeListener<PlayItem> listener = new ObservableList.ChangeListener<PlayItem>() {

@@ -28,10 +28,13 @@ public class YtDlp {
 	final static Pattern TIME_PATTERN = Pattern.compile("time=(\\d+):(\\d+):([0-9.]+)");
 	final static Pattern DURATION_PATTERN = Pattern.compile("Duration: (\\d+):(\\d+):([0-9.]+)");
 
-	//ダウンロード進捗の通知先
+	//ダウンロード進捗の通知先(stepは現在のステップ、step_countは全体のステップ数、percentはステップ内の進捗)
 	public interface ProgressListener {
-		void on_progress(int percent);
+		void on_progress(int step, int step_count, int percent);
 	}
+
+	//ステップは2つ(1=ダウンロード、2=音量均一化の変換)
+	private final static int STEP_COUNT = 2;
 
 	//yt-dlpを実行して標準出力を文字列で返す
 	private static String run_capture(List<String> command_list) throws Exception {
@@ -182,7 +185,7 @@ public class YtDlp {
 		return download_impl(url, out_dir, file_name, subtitle_language_list, null);
 	}
 
-	//進捗通知つきでダウンロードする(percentは0〜100、ファイルごとに0から数え直す)
+	//進捗通知つきでダウンロードする(percentはステップ内で0〜100)
 	public static boolean download(URI url, File out_dir, String file_name, List<String> subtitle_language_list, ProgressListener listener) throws Exception {
 		return download_impl(url, out_dir, file_name, subtitle_language_list, listener);
 	}
@@ -215,8 +218,8 @@ public class YtDlp {
 			url.toString()
 		);
 
-		//進捗は全体を通しで報告する(ダウンロード0〜60、音量の計測60〜80、音量の適用80〜100)
-		int[] last_percent = new int[]{-1};
+		//進捗はステップごとに報告する(ステップ1=ダウンロード、ステップ2=変換。前半0〜50が計測、後半50〜100が適用)
+		int[] last_progress = new int[]{-1, -1};
 		boolean success;
 		if (listener == null) {
 			Process process = new ProcessBuilder(command_list).inheritIO().start();
@@ -235,7 +238,7 @@ public class YtDlp {
 				Matcher matcher = PROGRESS_PATTERN.matcher(line);
 				if (matcher.find()) {
 					int percent = (int) Double.parseDouble(matcher.group(1));
-					fire_progress(listener, last_percent, percent * 60 / 100);
+					fire_progress(listener, last_progress, 1, percent);
 				}
 			}
 			success = process.waitFor() == 0;
@@ -249,34 +252,35 @@ public class YtDlp {
 		File out_file = new File(out_dir, file_name + ".mkv");
 		if (out_file.exists()) {
 			try {
-				normalize_loudness(out_file, listener, last_percent);
+				normalize_loudness(out_file, listener, last_progress);
 			} catch (Exception ex) {
 				System.err.println("音量均一化に失敗(元のファイルをそのまま使う): " + ex);
 			}
 		}
 		if (listener != null) {
-			fire_progress(listener, last_percent, 100);
+			fire_progress(listener, last_progress, STEP_COUNT, 100);
 		}
 		return true;
 	}
 
-	//進捗を通知する(同じ値の連続通知はしない)
-	private static void fire_progress(ProgressListener listener, int[] last_percent, int percent) {
+	//進捗を通知する(ステップと進捗の組が同じなら連続通知はしない)
+	private static void fire_progress(ProgressListener listener, int[] last_progress, int step, int percent) {
 		if (percent < 0) {
 			percent = 0;
 		}
 		if (percent > 100) {
 			percent = 100;
 		}
-		if (percent != last_percent[0]) {
-			last_percent[0] = percent;
-			listener.on_progress(percent);
+		if (step != last_progress[0] || percent != last_progress[1]) {
+			last_progress[0] = step;
+			last_progress[1] = percent;
+			listener.on_progress(step, STEP_COUNT, percent);
 		}
 	}
 
 	//音量を-14 LUFSへ均一化する。loudnormで計測→計測値を使って適用の2パス。
 	//映像と字幕はそのままコピーし、音声だけ再エンコードする
-	private static void normalize_loudness(File file, ProgressListener listener, int[] last_percent) throws Exception {
+	private static void normalize_loudness(File file, ProgressListener listener, int[] last_progress) throws Exception {
 		List<String> measure_command = new ArrayList<>();
 		measure_command.add("ffmpeg");
 		measure_command.add("-hide_banner");
@@ -289,7 +293,7 @@ public class YtDlp {
 		measure_command.add("-f");
 		measure_command.add("null");
 		measure_command.add("-");
-		String measure_output = run_ffmpeg(measure_command, listener, last_percent, 60, 20);
+		String measure_output = run_ffmpeg(measure_command, listener, last_progress, 2, 0, 50);
 
 		int json_start = measure_output.lastIndexOf("{");
 		int json_end = measure_output.lastIndexOf("}");
@@ -325,7 +329,7 @@ public class YtDlp {
 		apply_command.add(filter);
 		apply_command.add(tmp_file.getPath());
 		try {
-			run_ffmpeg(apply_command, listener, last_percent, 80, 20);
+			run_ffmpeg(apply_command, listener, last_progress, 2, 50, 50);
 		} catch (Exception ex) {
 			tmp_file.delete();
 			throw ex;
@@ -333,8 +337,8 @@ public class YtDlp {
 		Files.move(tmp_file.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
 	}
 
-	//ffmpegを実行し、出力を全部返す。進捗はtime=の行から計算して通知する
-	private static String run_ffmpeg(List<String> command_list, ProgressListener listener, int[] last_percent, int base_percent, int span_percent) throws Exception {
+	//ffmpegを実行し、出力を全部返す。進捗はtime=の行から計算し、ステップ内のbase_percent〜base_percent+span_percentへ割り当てて通知する
+	private static String run_ffmpeg(List<String> command_list, ProgressListener listener, int[] last_progress, int step, int base_percent, int span_percent) throws Exception {
 		ProcessBuilder builder = new ProcessBuilder(command_list);
 		builder.redirectErrorStream(true);
 		Process process = builder.start();
@@ -360,7 +364,7 @@ public class YtDlp {
 						current_sec = Integer.parseInt(time_matcher.group(1)) * 3600 + Integer.parseInt(time_matcher.group(2)) * 60 + Double.parseDouble(time_matcher.group(3));
 					}
 					if (current_sec >= 0) {
-						fire_progress(listener, last_percent, base_percent + (int)(span_percent * current_sec / duration_sec));
+						fire_progress(listener, last_progress, step, base_percent + (int)(span_percent * current_sec / duration_sec));
 					}
 				}
 			}

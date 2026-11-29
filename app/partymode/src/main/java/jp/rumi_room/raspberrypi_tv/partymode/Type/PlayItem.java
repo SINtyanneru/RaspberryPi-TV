@@ -21,6 +21,8 @@ public class PlayItem {
 	private boolean downloaded;
 	private boolean error;
 	private int download_progress;
+	private int download_step = 1;
+	private int download_step_count = 2;
 	private boolean live;
 
 	private boolean played;
@@ -111,5 +113,21 @@ public class PlayItem {
 
 	public void set_download_progress(int download_progress) {
 		this.download_progress = download_progress;
+	}
+
+	public int get_download_step() {
+		return download_step;
+	}
+
+	public void set_download_step(int download_step) {
+		this.download_step = download_step;
+	}
+
+	public int get_download_step_count() {
+		return download_step_count;
+	}
+
+	public void set_download_step_count(int download_step_count) {
+		this.download_step_count = download_step_count;
 	}
 }
