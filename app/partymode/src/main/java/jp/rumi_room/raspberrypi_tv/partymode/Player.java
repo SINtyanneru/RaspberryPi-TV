@@ -61,6 +61,10 @@ public class Player {
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
+	//音声を遅らせる量(ms)。映像はデコード・変換とフレームバッファー経由の分だけ
+	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる
+	private final static int AUDIO_DELAY_MS = 80;
+
 	//音声の出力先。HDMIのALSAカード名はマシンによって違う(Piはvc4hdmi0、IntelはHDMI等)ので、/proc/asound/cardsから探す
 	private static String detect_audio_device() {
 		try {
@@ -726,6 +730,9 @@ public class Player {
 					} else {
 						command.add("0:a:0");
 					}
+					//映像側の遅れに合わせて音声を遅らせる
+					command.add("-af");
+					command.add("adelay=" + AUDIO_DELAY_MS);
 					command.add("-f");
 					command.add("alsa");
 					command.add(AUDIO_DEVICE);
