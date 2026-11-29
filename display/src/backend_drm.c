@@ -41,6 +41,8 @@ struct drm_data {
 	int first_present;
 	int flip_pending;
 	uint32_t *shadow;
+	//pitchが幅*4と一致するときは、シャドウを介さずdumb bufferへ直接描く
+	int direct;
 	//ハードウェアプレーン探索の結果（初回create_plane時に調べる）
 	int planes_checked;
 	int planes_supported;
@@ -112,9 +114,11 @@ static void drm_buffer_destroy(struct drm_data *data, struct drm_buffer *buffer)
 static void drm_present(struct backend *backend) {
 	struct drm_data *data = backend->data;
 	struct drm_buffer *buffer = &data->buffers[data->draw_index];
-	//シャドウ（密なストライド）からdumb buffer（pitch付き）へコピー
-	for (int y = 0; y < backend->height; y++) {
-		memcpy((uint8_t *)buffer->map + (size_t)y * buffer->pitch, data->shadow + (size_t)y * backend->width, (size_t)backend->width * 4);
+	if (!data->direct) {
+		//シャドウ（密なストライド）からdumb buffer（pitch付き）へコピー
+		for (int y = 0; y < backend->height; y++) {
+			memcpy((uint8_t *)buffer->map + (size_t)y * buffer->pitch, data->shadow + (size_t)y * backend->width, (size_t)backend->width * 4);
+		}
 	}
 	if (data->first_present) {
 		if (drmModeSetCrtc(data->fd, data->crtc_id, buffer->fb_id, 0, 0, &data->connector_id, 1, &data->mode) != 0) {
@@ -144,6 +148,10 @@ static void drm_present(struct backend *backend) {
 		}
 	}
 	data->draw_index ^= 1;
+	if (data->direct) {
+		//次の描画先はもう一方のdumb buffer
+		backend->pixels = (uint32_t *)data->buffers[data->draw_index].map;
+	}
 }
 
 static void drm_destroy(struct backend *backend) {
@@ -276,6 +284,14 @@ struct backend *backend_drm_create(const char *device, int request_width, int re
 	if (drm_buffer_create(data, &data->buffers[0]) != 0 || drm_buffer_create(data, &data->buffers[1]) != 0) {
 		backend->destroy(backend);
 		return NULL;
+	}
+	if (data->buffers[0].pitch == (uint32_t)backend->width * 4 &&
+		data->buffers[1].pitch == (uint32_t)backend->width * 4) {
+		//pitchが詰まっているので、シャドウコピーを無くしてdumb bufferへ直接描く
+		free(data->shadow);
+		data->shadow = NULL;
+		data->direct = 1;
+		backend->pixels = (uint32_t *)data->buffers[0].map;
 	}
 	fprintf(stderr, "rtv-display: DRM %s mode %dx%d@%d\n", device, backend->width, backend->height, data->mode.vrefresh);
 	return backend;

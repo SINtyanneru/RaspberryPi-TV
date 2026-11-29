@@ -594,6 +594,20 @@ static void draw_framebuffer(struct server *server, struct display_object *objec
 	int64_t cy0 = y0 < 0 ? 0 : y0;
 	int64_t cx1 = x1 > width ? width : x1;
 	int64_t cy1 = y1 > height ? height : y1;
+	if (object->plane == NULL && object->has_frame && object->frame_front != NULL &&
+		!object->fb_alpha &&
+		object->width == object->src_width && object->height == object->src_height) {
+		//1:1表示の高速パス: 画素ごとの割り算をやめて、行ごとに流し込む
+		for (int64_t y = cy0; y < cy1; y++) {
+			const uint32_t *src_row = (const uint32_t *)object->frame_front + (size_t)(y - y0) * object->src_width + (size_t)(cx0 - x0);
+			uint32_t *dst_row = &backend->pixels[y * width + cx0];
+			int64_t count = cx1 - cx0;
+			for (int64_t x = 0; x < count; x++) {
+				dst_row[x] = src_row[x] | 0xFF000000;
+			}
+		}
+		return;
+	}
 	for (int64_t y = cy0; y < cy1; y++) {
 		//表示サイズへリサイズ（最近傍）しながら描く
 		uint64_t sy = (uint64_t)(y - y0) * object->src_height / object->height;
