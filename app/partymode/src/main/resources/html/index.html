@@ -46,6 +46,9 @@
 			.ADD_DIALOG_BUTTONS BUTTON{
 				flex: 1;
 			}
+			.LOADING_TEXT{
+				text-align: center;
+			}
 
 			.NOW_PLAYING{
 				font-weight: bold;
@@ -226,6 +229,11 @@
 					<BUTTON onclick="add_queue()">キューに追加</BUTTON>
 					<BUTTON onclick="dlna()">DLNA</BUTTON>
 				</DIV>
+			</DIV>
+		</DIV>
+		<DIV CLASS="ADD_DIALOG" ID="LOADING_DIALOG">
+			<DIV CLASS="PLATE ADD_DIALOG_BOX">
+				<DIV CLASS="LOADING_TEXT">お待ちください</DIV>
 			</DIV>
 		</DIV>
 	</BODY>
@@ -560,31 +568,53 @@
 
 		async function add_queue() {
 			const url = document.getElementById("URL").value;
-			let ajax = await fetch("/api/queue", {
-				method: "POST",
-				body: JSON.stringify(
-					{
-						"URL": url
-					}
-				)
-			});
 
-			//URLでないもの等、受け付けられなかったら知らせる(ダイアログは開いたままにする)
-			let result = null;
+			//追加ダイアログを閉じて、終わるまで読み込みダイアログを出す
+			close_add_dialog();
+			show_loading_dialog();
+
+			let ajax = null;
 			try {
-				result = await ajax.json();
+				ajax = await fetch("/api/queue", {
+					method: "POST",
+					body: JSON.stringify(
+						{
+							"URL": url
+						}
+					)
+				});
 			} catch (e) {
+			}
+			hide_loading_dialog();
+
+			//URLでないもの等、受け付けられなかったら知らせる(入力は残したまま追加ダイアログへ戻る)
+			let result = null;
+			if (ajax != null) {
+				try {
+					result = await ajax.json();
+				} catch (e) {
+				}
 			}
 			if (result == null || result.STATUS == false) {
 				if (typeof window.alert_dialog == "function") {
 					await window.alert_dialog("追加できませんでした。URLを確認してください。");
 				}
+				open_add_dialog();
 				return;
 			}
 
-			//追加できたら入力を消してダイアログを閉じる
+			//追加できたら入力を消す(ダイアログは閉じたまま)
 			document.getElementById("URL").value = "";
-			close_add_dialog();
+		}
+
+		//読み込みダイアログを出す
+		function show_loading_dialog() {
+			document.getElementById("LOADING_DIALOG").classList.add("open");
+		}
+
+		//読み込みダイアログを閉じる
+		function hide_loading_dialog() {
+			document.getElementById("LOADING_DIALOG").classList.remove("open");
 		}
 
 		//追加ダイアログを開く
