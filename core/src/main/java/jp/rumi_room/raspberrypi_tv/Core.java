@@ -473,18 +473,22 @@ public class Core {
 		Thread blink_thread = new Thread(new Runnable() {
 			@Override
 			public void run() {
-				boolean visible = true;
+				//点滅の位相は開始時刻からの経過で決める。sleep(500)の繰り返しだと、ビルド等の
+				//高負荷で寝過ごした分だけ位相がずれ続け、消えたままの時間が伸びてしまう
+				long start_time = System.currentTimeMillis();
+				boolean painted_visible = true;
 				while (update_banner_blink_run) {
+					long elapsed = System.currentTimeMillis() - start_time;
+					boolean visible = ((elapsed / 500) % 2 == 0);
+					if (visible != painted_visible) {
+						paint_update_banner_art(visible);
+						painted_visible = visible;
+					}
 					try {
-						Thread.sleep(500);
+						Thread.sleep(50);
 					} catch (InterruptedException e) {
 						break;
 					}
-					if (update_banner_blink_run == false) {
-						break;
-					}
-					visible = (visible == false);
-					paint_update_banner_art(visible);
 				}
 			}
 		});
