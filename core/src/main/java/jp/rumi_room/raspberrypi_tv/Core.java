@@ -211,6 +211,9 @@ public class Core {
 
 		init_topmenu_objects();
 
+		//音声のデフォルト出力先をテレビ(HDMI)に固定する
+		setup_default_sink();
+
 		//メインループ
 		while (true) {
 			key_receive();
@@ -1070,6 +1073,36 @@ public class Core {
 				if (runing_app) App.send_key(keycode);
 			}
 		}
+	}
+
+	//音声のデフォルト出力先(Raspberry Pi 4のvc4 HDMI0)。
+	//ファームウェア側の音声(mailbox)がデフォルトに選ばれるとテレビから音が出ないため、HDMIに固定する
+	private final static String DEFAULT_SINK = "alsa_output.platform-fef00700.hdmi.hdmi-stereo";
+
+	//デフォルトシンクをHDMIへ固定する(裏スレッドで、サーバーとシンクの出現を待ちながら数回試す)。
+	//install_pi.sh側のWirePlumber設定でも同じ指定をしているので、これはその保険
+	private static void setup_default_sink() {
+		if (Main.DEV) {
+			return;
+		}
+		Thread thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				for (int i = 0; i < 30; i++) {
+					try {
+						Process process = new ProcessBuilder(Main.PACTL, "set-default-sink", DEFAULT_SINK).start();
+						if (process.waitFor() == 0) {
+							return;
+						}
+						Thread.sleep(2000);
+					} catch (Exception e) {
+						return;
+					}
+				}
+			}
+		});
+		thread.setDaemon(true);
+		thread.start();
 	}
 
 	//音量を変える(PipeWireのPulse互換に対してpactlでデフォルトシンクを操作する。0〜100%に収める)
