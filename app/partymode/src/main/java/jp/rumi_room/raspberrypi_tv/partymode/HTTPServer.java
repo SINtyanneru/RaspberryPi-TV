@@ -28,6 +28,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.javalin.Javalin;
 import io.javalin.http.*;
 import io.javalin.http.sse.SseClient;
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.Identicon;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.ObservableList;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItemType;
@@ -183,6 +184,34 @@ public class HTTPServer {
 				ByteArrayOutputStream baos = new ByteArrayOutputStream();
 				ImageIO.write(image, "jpg", baos);
 				ctx.contentType("image/jpeg");
+				ctx.result(baos.toByteArray());
+			}
+		});
+
+		app.get("/api/queue/{id}/identicon", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				String id = ctx.pathParam("id");
+				UUID uuid;
+				try {
+					uuid = UUID.fromString(id);
+				} catch (IllegalArgumentException ex) {
+					ctx.status(400);
+					ctx.result("{\"STATUS\": false}");
+					return;
+				}
+
+				Optional<PlayItem> pi = Core.get_playitem_from_id(uuid);
+				if (pi.isEmpty()) {
+					ctx.status(404);
+					ctx.result("{\"STATUS\": false}");
+					return;
+				}
+
+				BufferedImage image = Identicon.generate_icon(pi.get().get_adder());
+				ByteArrayOutputStream baos = new ByteArrayOutputStream();
+				ImageIO.write(image, "png", baos);
+				ctx.contentType("image/png");
 				ctx.result(baos.toByteArray());
 			}
 		});

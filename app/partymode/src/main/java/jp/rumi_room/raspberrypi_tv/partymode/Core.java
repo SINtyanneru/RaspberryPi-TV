@@ -13,6 +13,7 @@ import java.util.concurrent.*;
 import javax.imageio.ImageIO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jp.rumi_room.raspberrypi_tv.partymode.Tool.Identicon;
 import jp.rumi_room.raspberrypi_tv.partymode.Tool.YtDlp;
 import jp.rumi_room.raspberrypi_tv.partymode.Type.*;
 
@@ -288,12 +289,15 @@ public class Core {
 			Indicate.get_g().drawString(title_text, title_x, title_y);
 		}
 
-		//追加した人のIP
+		//追加した人のIP(左にIPから生成したアイコンを付け、テキストはその分右へずらす)
 		Indicate.get_g().setColor(new Color(200, 200, 200));
 		Indicate.get_g().setFont(font.deriveFont(32.0f));
 		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
 		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
-		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x, adder_y);
+		int icon_size = adder_metrics.getHeight();
+		BufferedImage icon = Identicon.generate_icon(pi.get_adder());
+		Indicate.get_g().drawImage(icon, title_x, adder_y - adder_metrics.getAscent(), icon_size, icon_size, null);
+		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x + icon_size + 8, adder_y);
 
 		Indicate.redraw();
 	}

@@ -290,7 +290,14 @@
 				text_div.append(author_div);
 
 				let adder_div = document.createElement("DIV");
-				adder_div.textContent = item.ADDER;
+				let adder_icon = document.createElement("IMG");
+				adder_icon.src = `/api/queue/${item.ID}/identicon`;
+				adder_icon.style.width = "1em";
+				adder_icon.style.height = "1em";
+				adder_icon.style.verticalAlign = "middle";
+				adder_icon.style.marginRight = "4px";
+				adder_div.append(adder_icon);
+				adder_div.append(document.createTextNode(item.ADDER));
 				text_div.append(adder_div);
 
 				if (item.DOWNLOADED == false && item.LIVE == false && item.ERROR == false) {
