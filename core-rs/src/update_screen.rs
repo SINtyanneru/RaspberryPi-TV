@@ -200,7 +200,9 @@ fn print_update_banner() {
 		let start_time = Instant::now();
 		while BLINK_RUN.load(Ordering::Relaxed) {
 			let elapsed = start_time.elapsed().as_millis() as u64;
-			let visible = (elapsed / 500).is_multiple_of(2);
+			//is_multiple_ofは実機(Debian trixie)のrustcでは未安定なので剰余で書く
+			#[allow(clippy::manual_is_multiple_of)]
+			let visible = (elapsed / 500) % 2 == 0;
 			paint_update_banner_art(visible);
 			std::thread::sleep(Duration::from_millis(500 - (elapsed % 500)));
 		}
