@@ -241,7 +241,7 @@
 	</HEAD>
 	<BODY>
 		<H1 CLASS="TITLE">Watch Together</H1>
-		<DIV CLASS="WELCOME">ようこそ <IMG ID="SELF_ICON" SRC="/api/self/identicon" ALT=""> <SPAN ID="SELF_IP"></SPAN></DIV>
+		<DIV CLASS="WELCOME">ようこそ <IMG ID="SELF_ICON" SRC="/api/self/identicon" ALT=""> <SPAN ID="SELF_IP"></SPAN> <SPAN ID="VERSION" STYLE="float: right;"></SPAN></DIV>
 		<DIV CLASS="MAIN">
 			<DIV CLASS="PLATE">
 				<DIV>
@@ -580,11 +580,28 @@
 			});
 		}
 
-		//自分のIPアドレスを読み込んで挨拶に出す(identiconはIMGのSRCで直接読む)
+		//自分のIPアドレスを読み込んで挨拶に出す(identiconはIMGのSRCで直接読む)。
+		//ついでにバージョンも出して、バージョンアップを検知したらキャッシュを消して読み直す
 		async function load_self() {
 			const res = await fetch("/api/self");
 			const json = await res.json();
 			document.getElementById("SELF_IP").textContent = json.IP;
+			document.getElementById("VERSION").textContent = "partymode V" + json.VERSION;
+
+			const key = "PARTYMODE_VERSION";
+			const prev = localStorage.getItem(key);
+			localStorage.setItem(key, json.VERSION);
+			if (prev != null && prev != json.VERSION) {
+				localStorage.clear();
+				localStorage.setItem(key, json.VERSION);
+				if (window.caches != null) {
+					const name_list = await caches.keys();
+					for (const name of name_list) {
+						await caches.delete(name);
+					}
+				}
+				location.reload();
+			}
 		}
 
 		let audio_delay_ms = 0;
