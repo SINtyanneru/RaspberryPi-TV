@@ -46,7 +46,7 @@ After=getty@tty1.service
 [Service]
 Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
-ExecStart=/usr/bin/java -XX:+UseZGC -XX:ConcGCThreads=1 -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.7.0-full.jar
+ExecStart=/opt/raspberrypi-tv/build/raspberrypi-tv-core
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 #再生(ffmpeg・display)を邪魔しないよう、この木全体の優先度を上げる
 Nice=-15

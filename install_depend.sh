@@ -13,6 +13,7 @@ sudo apt-get install -y \
 	libfreetype-dev libfontconfig-dev \
 	libcec-dev libp8-platform-dev libudev-dev \
 	openjdk-25-jdk-headless maven \
+	cargo rustc \
 	git \
 	ffmpeg python3-pip \
 	curl unzip fontconfig \
