@@ -78,6 +78,17 @@ public class CoreBilibiliTest {
 	}
 
 	@Test
+	public void 言語コード付きurlから動画idが取れる() {
+		assertEquals("BV1NK4y1v7v7", Core.get_bilibili_video_id(URI.create("https://www.bilibili.com/ja/video/BV1NK4y1v7v7/")));
+	}
+
+	@Test
+	public void 言語コード付きurlは言語コード無しの形式にそろう() {
+		assertEquals("https://www.bilibili.com/video/BV1NK4y1v7v7",
+				Core.normalize_bilibili_url(URI.create("https://www.bilibili.com/ja/video/BV1NK4y1v7v7/?spm_id_from=333.788.recommend_more_video.8")).toString());
+	}
+
+	@Test
 	public void ビリビリ以外のurlはnull() {
 		assertNull(Core.normalize_bilibili_url(URI.create("https://www.youtube.com/watch?v=dQw4w9WgXcQ")));
 		assertNull(Core.normalize_bilibili_url(URI.create("https://example.com/video/BV1xx411c7mD")));

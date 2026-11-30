@@ -129,9 +129,10 @@ public class Core {
 				clear_indicate();
 
 				if (ok == false) {
-					send_log("ダウンロード失敗(yt-dlpがエラー終了): " + pi.get_title());
+					//失敗したアイテムはキューに残さず削除する(エラー表示のまま残しても再生できないため)
+					send_log("ダウンロード失敗(yt-dlpがエラー終了)のためキューから削除: " + pi.get_title());
 					show_indicate_error("ダウンロード失敗: " + pi.get_title());
-					pi.set_error(true);
+					delete_playitem(pi.get_id());
 					HTTPServer.broadcast_playqueue();
 					continue;
 				}
@@ -148,7 +149,7 @@ public class Core {
 				download_current_id = null;
 				send_log(Main.stack_trace_string(ex));
 				show_indicate_error("エラー: " + pi.get_title());
-				pi.set_error(true);
+				delete_playitem(pi.get_id());
 				HTTPServer.broadcast_playqueue();
 				continue;
 			}
@@ -730,18 +731,26 @@ public class Core {
 	}
 
 	static String get_bilibili_video_id(URI uri) {
-		// /video/<ID> 形式
+		// /video/<ID> 形式。地域別ページは /ja/video/<ID> のように前に言語コードが付く
+		//(付けたまま yt-dlp へ渡すと bilibili 用の抽出器に当たらず、汎用抽出で失敗する)
 		String path = uri.getPath();
 		if (path == null) {
 			return null;
 		}
 		String[] part_list = path.split("/");
+		int id_index = -1;
 		if (part_list.length >= 3 && part_list[1].equals("video")) {
-			String candidate = part_list[2];
-			//IDの形は BV + 英数字、または av + 数字
-			if (candidate.matches("BV[A-Za-z0-9]+") || candidate.matches("av[0-9]+")) {
-				return candidate;
-			}
+			id_index = 2;
+		} else if (part_list.length >= 4 && part_list[2].equals("video")) {
+			id_index = 3;
+		}
+		if (id_index < 0) {
+			return null;
+		}
+		String candidate = part_list[id_index];
+		//IDの形は BV + 英数字、または av + 数字
+		if (candidate.matches("BV[A-Za-z0-9]+") || candidate.matches("av[0-9]+")) {
+			return candidate;
 		}
 		return null;
 	}
