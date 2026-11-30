@@ -38,6 +38,13 @@ public class Player {
 	private static AtomicReference<UUID> playing_id = new AtomicReference<>(null);
 	private static AtomicLong play_position_ms = new AtomicLong(0);
 	private static AtomicLong play_duration_ms = new AtomicLong(0);
+	//再生時計。システム時計(System.nanoTime、ナノ秒)を唯一の基準にして、
+	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)
+	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime、
+	//clock_pause_ns: 一時停止した時のnanoTime(0=停止していない)
+	private static AtomicLong clock_base_ms = new AtomicLong(0);
+	private static AtomicLong clock_start_ns = new AtomicLong(0);
+	private static AtomicLong clock_pause_ns = new AtomicLong(0);
 	private static AtomicReference<Process> playing_process = new AtomicReference<>(null);
 	private static AtomicLong seek_request_ms = new AtomicLong(-1);
 	//次に再生するアイテムの指定(次へ・前へ・再生中のアイテムが削除された時に使う)
@@ -246,6 +253,8 @@ public class Player {
 
 		try {
 			new ProcessBuilder("kill", "-STOP", String.valueOf(process.pid())).start().waitFor();
+			//再生時計もここで止める
+			clock_pause_ns.set(System.nanoTime());
 			paused.set(true);
 			notify_position();
 		} catch (Exception ex) {
@@ -274,6 +283,12 @@ public class Player {
 
 		try {
 			new ProcessBuilder("kill", "-CONT", String.valueOf(process.pid())).start().waitFor();
+			//止まっていた時間のぶん再生時計の起点をずらして、位置が飛ばないようにする
+			long pause_ns = clock_pause_ns.get();
+			if (pause_ns != 0) {
+				clock_start_ns.addAndGet(System.nanoTime() - pause_ns);
+				clock_pause_ns.set(0);
+			}
 			paused.set(false);
 			notify_position();
 		} catch (Exception ex) {
@@ -430,6 +445,35 @@ public class Player {
 		notify_position();
 	}
 
+	//再生時計を位置msに合わせて張り直す(再生開始・シーク・再開のたびに呼ぶ)
+	private static void clock_reset(long base_ms) {
+		clock_base_ms.set(base_ms);
+		clock_start_ns.set(System.nanoTime());
+		clock_pause_ns.set(0);
+	}
+
+	//現在の再生位置をシステム時計から求める(一時停止中は止まった位置)
+	private static long clock_position_ms() {
+		long start_ns = clock_start_ns.get();
+		if (start_ns == 0) {
+			return clock_base_ms.get();
+		}
+		long pause_ns = clock_pause_ns.get();
+		long now_ns = System.nanoTime();
+		if (pause_ns != 0) {
+			now_ns = pause_ns;
+		}
+		long position_ms = clock_base_ms.get() + (now_ns - start_ns) / 1000000L;
+		long duration_ms = play_duration_ms.get();
+		if (duration_ms > 0 && position_ms > duration_ms) {
+			position_ms = duration_ms;
+		}
+		if (position_ms < 0) {
+			position_ms = 0;
+		}
+		return position_ms;
+	}
+
 	public static long get_position_ms() {
 		return play_position_ms.get();
 	}
@@ -561,6 +605,29 @@ public class Player {
 			}
 		}).start();
 
+		//システム時計から再生位置を進めるスレッド(進捗通知は250ms以上動いた時だけ送る)
+		new Thread(new Runnable() {
+			@Override
+			public void run() {
+				long last_notify_ms = -1;
+				while (true) {
+					if (playing_id.get() != null) {
+						long position_ms = clock_position_ms();
+						play_position_ms.set(position_ms);
+						if (Math.abs(position_ms - last_notify_ms) >= 250) {
+							last_notify_ms = position_ms;
+							notify_position();
+						}
+					}
+					try {
+						Thread.sleep(50);
+					} catch (InterruptedException e) {
+						return;
+					}
+				}
+			}
+		}).start();
+
 		//字幕の表示を再生位置に合わせるスレッド
 		new Thread(new Runnable() {
 			@Override
@@ -678,28 +745,12 @@ public class Player {
 					List<String> command = FfmpegCommand.build(pi, stream_url_list, start_offset_ms, hw_decoder, AUDIO_DEVICE, audio_delay_ms.get());
 
 					play_position_ms.set(start_offset_ms);
+					//再生時計をこの位置からシステム時計で進め始める
+					clock_reset(start_offset_ms);
 					notify_position();
 
 					Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.to(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
 					playing_process.set(process);
-
-					//ffmpegの-progress出力を読みながら再生位置を更新する
-					BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
-					String line;
-					long last_notify_ms = start_offset_ms;
-					while ((line = reader.readLine()) != null) {
-						if (line.startsWith("out_time_ms=")) {
-							try {
-								//out_time_msは名前に反してマイクロ秒。シーク時は開始位置からの相対値になる
-								play_position_ms.set(start_offset_ms + Long.parseLong(line.substring("out_time_ms=".length()).trim()) / 1000);
-							} catch (Exception ex) {
-							}
-							if (Math.abs(play_position_ms.get() - last_notify_ms) >= 250) {
-								last_notify_ms = play_position_ms.get();
-								notify_position();
-							}
-						}
-					}
 
 					exit_code = process.waitFor();
 					playing_process.set(null);

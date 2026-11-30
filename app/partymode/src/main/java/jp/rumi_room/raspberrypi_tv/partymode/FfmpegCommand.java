@@ -30,8 +30,6 @@ public class FfmpegCommand {
 	public static List<String> build(PlayItem pi, List<String> stream_url_list, long start_offset_ms, String hw_decoder, String audio_device, int audio_delay_ms) {
 		List<String> command = new ArrayList<>();
 		command.add("ffmpeg");
-		command.add("-progress");
-		command.add("pipe:1");
 		if (start_offset_ms > 0) {
 			//シーク時は入力側に-ssを付けて指定位置から読む
 			command.add("-ss");
