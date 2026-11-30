@@ -44,9 +44,18 @@ public class FfmpegCommand {
 		} else {
 			command.add("-re");
 			if (hw_decoder != null) {
-				//映像デコードをハードウェア(v4l2m2m)へ逃がす
-				command.add("-c:v");
-				command.add(hw_decoder);
+				if (hw_decoder.equals("vaapi")) {
+					//映像デコードをGPU(VAAPI)へ逃がす。フレームは通常メモリへ
+					//降ろされてから既存のscale/padフィルタへ渡る
+					command.add("-hwaccel");
+					command.add("vaapi");
+					command.add("-hwaccel_device");
+					command.add("/dev/dri/renderD128");
+				} else {
+					//映像デコードをハードウェア(v4l2m2m)へ逃がす
+					command.add("-c:v");
+					command.add(hw_decoder);
+				}
 			}
 			command.add("-i");
 			command.add(pi.get_file_path().toString());

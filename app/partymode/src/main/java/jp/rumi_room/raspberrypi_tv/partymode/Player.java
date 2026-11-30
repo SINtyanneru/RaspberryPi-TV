@@ -547,18 +547,25 @@ public class Player {
 			} else if (codec.equals("vc1")) {
 				decoder = "vc1_v4l2m2m";
 			}
-			if (decoder == null) {
-				return null;
+			if (decoder != null) {
+				Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", decoder, "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
+				if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
+					test.destroyForcibly();
+				} else if (test.exitValue() == 0) {
+					return decoder;
+				}
 			}
-			Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-c:v", decoder, "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
-			if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
-				test.destroyForcibly();
-				return null;
+			//v4l2m2mが使えない環境(Intel等)ではVAAPIを試す。
+			//対応コーデックはGPU世代で違うので、コーデックで絞らず試しデコードで判定する
+			if (Files.exists(Path.of("/dev/dri/renderD128"))) {
+				Process test = new ProcessBuilder("ffmpeg", "-v", "error", "-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128", "-i", pi.get_file_path().toString(), "-map", "0:v:0", "-frames:v", "30", "-f", "null", "-").start();
+				if (test.waitFor(20, java.util.concurrent.TimeUnit.SECONDS) == false) {
+					test.destroyForcibly();
+				} else if (test.exitValue() == 0) {
+					return "vaapi";
+				}
 			}
-			if (test.exitValue() != 0) {
-				return null;
-			}
-			return decoder;
+			return null;
 		} catch (Exception ex) {
 			return null;
 		}
