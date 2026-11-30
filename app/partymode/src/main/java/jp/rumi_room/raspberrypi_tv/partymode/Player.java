@@ -53,8 +53,9 @@ public class Player {
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
 
-	//音声を遅らせる量(ms)。映像はデコード・変換とフレームバッファー経由の分だけ
-	//遅れて出るので、音声が先に出てしまう。その分だけ音声を遅らせて合わせる。
+	//音声をずらす量(ms)。正で遅らせる・負で先に出す。映像はデコード・変換と
+	//フレームバッファー経由の分だけ遅れて出るので、通常は音声を遅らせて合わせるが、
+	//テレビ側の遅れが大きい場合は音声を先に出す方にも振れるようにしてある。
 	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
 	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
 
@@ -73,8 +74,8 @@ public class Player {
 		}
 		try {
 			int value = Integer.parseInt(Files.readString(file).trim());
-			if (value < 0) {
-				return 0;
+			if (value < -2000) {
+				return -2000;
 			}
 			if (value > 2000) {
 				return 2000;
@@ -89,10 +90,10 @@ public class Player {
 		return audio_delay_ms.get();
 	}
 
-	//音声の遅延を変更する(保存して、再生中なら現在位置から再生し直して即反映する)
+	//音声のずれを変更する(保存して、再生中なら現在位置から再生し直して即反映する)
 	public static void set_audio_delay_ms(int value) {
-		if (value < 0) {
-			value = 0;
+		if (value < -2000) {
+			value = -2000;
 		}
 		if (value > 2000) {
 			value = 2000;

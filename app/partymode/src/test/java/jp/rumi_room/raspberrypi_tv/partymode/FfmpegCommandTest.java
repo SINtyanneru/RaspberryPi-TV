@@ -44,6 +44,19 @@ public class FfmpegCommandTest {
 	}
 
 	@Test
+	public void 負の遅延は先頭を切り取るフィルタになる() {
+		assertEquals("atrim=start=0.04,asetpts=PTS-STARTPTS", FfmpegCommand.audio_delay_filter(-40, 2));
+	}
+
+	@Test
+	public void 負の遅延でも音声出力の前にafが入る() {
+		List<String> command_list = FfmpegCommand.build(make_item(), new ArrayList<>(), 0, null, "hdmi:CARD=vc4hdmi0,DEV=0", -40);
+		int af_index = command_list.indexOf("-af");
+		assertTrue(af_index >= 0);
+		assertEquals("atrim=start=0.04,asetpts=PTS-STARTPTS", command_list.get(af_index + 1));
+	}
+
+	@Test
 	public void 遅延ゼロならafは付かない() {
 		List<String> command_list = FfmpegCommand.build(make_item(), new ArrayList<>(), 0, null, "hdmi:CARD=vc4hdmi0,DEV=0", 0);
 		assertFalse(command_list.contains("-af"));

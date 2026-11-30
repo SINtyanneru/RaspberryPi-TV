@@ -7,10 +7,16 @@ import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItem;
 
 //再生用ffmpegのコマンドラインを組み立てる
 public class FfmpegCommand {
-	//音声遅延のフィルタ文字列を作る。adelayは遅延量がチャンネル別指定で、
+	//音声遅延のフィルタ文字列を作る。
+	//正の値: adelayで遅らせる。adelayは遅延量がチャンネル別指定で、
 	//単一値だけだと第1チャンネルしか遅れず残りのチャンネルがずれてしまうため、
 	//全チャンネルに同じ値を並べる
+	//負の値: 音声を先に出す。adelayでは前に出せないので、先頭を切り取って
+	//タイムスタンプを詰め直す(atrim+asetpts)
 	static String audio_delay_filter(int delay_ms, int channel_count) {
+		if (delay_ms < 0) {
+			return "atrim=start=" + (-delay_ms / 1000.0) + ",asetpts=PTS-STARTPTS";
+		}
 		StringBuilder builder = new StringBuilder("adelay=");
 		for (int i = 0; i < channel_count; i++) {
 			if (i > 0) {
@@ -69,9 +75,9 @@ public class FfmpegCommand {
 		} else {
 			command.add("0:a:0");
 		}
-		if (audio_delay_ms > 0) {
-			//映像側の遅れに合わせて音声を遅らせる。チャンネル数はステレオ前提で2
-			//(モノラルでは先頭の値だけが使われるので無害)
+		if (audio_delay_ms != 0) {
+			//映像側の遅れに合わせて音声をずらす(正で遅らせる・負で先に出す)。
+			//チャンネル数はステレオ前提で2(モノラルでは先頭の値だけが使われるので無害)
 			command.add("-af");
 			command.add(audio_delay_filter(audio_delay_ms, 2));
 		}
