@@ -38,6 +38,9 @@ public class Player {
 	private static AtomicReference<UUID> playing_id = new AtomicReference<>(null);
 	private static AtomicLong play_position_ms = new AtomicLong(0);
 	private static AtomicLong play_duration_ms = new AtomicLong(0);
+	//再生中の動画自体の情報(WebUIのFPSグループ表示用)
+	private static AtomicReference<String> video_codec = new AtomicReference<>(null);
+	private static AtomicReference<Double> video_fps = new AtomicReference<>(null);
 	//再生時計。システム時計(System.nanoTime、ナノ秒)を唯一の基準にして、
 	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)
 	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime、
@@ -433,6 +436,61 @@ public class Player {
 		}
 	}
 
+	public static String get_video_codec() {
+		return video_codec.get();
+	}
+
+	public static Double get_video_fps() {
+		return video_fps.get();
+	}
+
+	//フレームレート表記("30000/1001")を数値(fps)にする。読めなければ0
+	static double parse_frame_rate(String text) {
+		try {
+			String[] part_list = text.trim().split("/");
+			double numerator = Double.parseDouble(part_list[0]);
+			if (part_list.length < 2) {
+				return numerator;
+			}
+			double denominator = Double.parseDouble(part_list[1]);
+			if (denominator == 0) {
+				return 0;
+			}
+			return numerator / denominator;
+		} catch (Exception ex) {
+			return 0;
+		}
+	}
+
+	//再生中の動画のコーデックとフレームレートをffprobeで取得して保持する(ローカルファイルのみ)
+	private static void probe_video_info(PlayItem pi) {
+		video_codec.set(null);
+		video_fps.set(null);
+		if (pi.get_live()) {
+			return;
+		}
+		try {
+			Process process = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,avg_frame_rate", "-of", "json", pi.get_file_path().toString()).start();
+			JsonNode root = OM.readTree(process.getInputStream());
+			process.waitFor();
+			JsonNode stream_list = root.get("streams");
+			if (stream_list != null && stream_list.size() > 0) {
+				JsonNode stream = stream_list.get(0);
+				if (stream.hasNonNull("codec_name")) {
+					video_codec.set(stream.get("codec_name").asText());
+				}
+				if (stream.hasNonNull("avg_frame_rate")) {
+					double fps = parse_frame_rate(stream.get("avg_frame_rate").asText());
+					if (fps > 0) {
+						video_fps.set(Math.round(fps * 100) / 100.0);
+					}
+				}
+			}
+		} catch (Exception ignored) {
+			//取れなければ表示だけ「-」になる
+		}
+	}
+
 	//ファイルの長さを取得する(取得できなければ0)
 	private static long probe_duration_ms(PlayItem pi) {
 		//ライブは長さが無い
@@ -681,6 +739,7 @@ public class Player {
 				playing_id.set(pi.get_id());
 				play_position_ms.set(0);
 				play_duration_ms.set(probe_duration_ms(pi));
+				probe_video_info(pi);
 				notify_position();
 				load_subtitles(pi);
 
@@ -750,6 +809,8 @@ public class Player {
 				}
 
 				playing_id.set(null);
+				video_codec.set(null);
+				video_fps.set(null);
 				subtitle_list.set(new ArrayList<>());
 				subtitle_selected.set(-1);
 				Subtitle.clear_cue();

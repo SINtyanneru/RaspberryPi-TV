@@ -142,6 +142,12 @@ public class HTTPServer {
 			Map<String, Object> payload = new HashMap<>();
 			payload.put("sync", build_sync());
 			payload.putAll(metrics.sample());
+			if (Player.get_playing_id() != null) {
+				Map<String, Object> video = new HashMap<>();
+				video.put("codec", Player.get_video_codec());
+				video.put("fps", Player.get_video_fps());
+				payload.put("video", video);
+			}
 			if (sse_client_list.isEmpty()) {
 				return;
 			}

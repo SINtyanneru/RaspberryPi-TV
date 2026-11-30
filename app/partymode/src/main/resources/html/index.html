@@ -455,6 +455,8 @@
 					<FIELDSET>
 						<LEGEND>FPS</LEGEND>
 						<DIV><SPAN CLASS="FPS_VALUE" ID="FPS_VALUE">-</SPAN> fps</DIV>
+						<DIV>コーデック: <SPAN ID="VIDEO_CODEC">-</SPAN></DIV>
+						<DIV>動画のフレームレート: <SPAN ID="VIDEO_FPS">-</SPAN></DIV>
 					</FIELDSET>
 				</DIV>
 			</DIV>
@@ -798,6 +800,13 @@
 			}
 			if (data.fps != null) {
 				document.getElementById("FPS_VALUE").textContent = data.fps.toFixed(1);
+			}
+			if (data.video) {
+				document.getElementById("VIDEO_CODEC").textContent = data.video.codec != null ? data.video.codec : "-";
+				document.getElementById("VIDEO_FPS").textContent = data.video.fps != null ? data.video.fps.toFixed(2) + " fps" : "-";
+			} else {
+				document.getElementById("VIDEO_CODEC").textContent = "-";
+				document.getElementById("VIDEO_FPS").textContent = "-";
 			}
 		});
 
