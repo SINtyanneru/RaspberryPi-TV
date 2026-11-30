@@ -58,10 +58,21 @@ public class Player {
 	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
 	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
 
+	//音声遅延の保存先。base_dirはコアと全子アプリの共用ルートなので直下には置かず、
+	//partymode専用ディレクトリの中に置く(アップデートでプログラムを入れ替えても残る場所)
+	private static Path audio_delay_file() {
+		return Main.base_dir.resolve("partymode").resolve("audio_delay_ms.txt");
+	}
+
 	//保存済みの音声遅延を読む(無ければ既定値80ms)
 	private static int load_audio_delay_ms() {
+		Path file = audio_delay_file();
+		if (Files.exists(file) == false) {
+			//旧保存先(base_dir直下)に残っていればそちらを読む
+			file = Main.base_dir.resolve("audio_delay_ms.txt");
+		}
 		try {
-			int value = Integer.parseInt(Files.readString(Main.base_dir.resolve("audio_delay_ms.txt")).trim());
+			int value = Integer.parseInt(Files.readString(file).trim());
 			if (value < 0) {
 				return 0;
 			}
@@ -88,7 +99,9 @@ public class Player {
 		}
 		audio_delay_ms.set(value);
 		try {
-			Files.writeString(Main.base_dir.resolve("audio_delay_ms.txt"), String.valueOf(value));
+			Path file = audio_delay_file();
+			Files.createDirectories(file.getParent());
+			Files.writeString(file, String.valueOf(value));
 		} catch (Exception e) {
 			//保存できなくても今回の変更は反映する
 		}

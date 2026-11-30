@@ -528,6 +528,12 @@
 
 		const source = new EventSource("/api/sse");
 
+		//SSEがつながるたび(初回と、アプリ再起動後の再接続の両方)に遅延を取り直す
+		//(ページを開いたままアプリが再起動すると、表示だけ古い値に残るため)
+		source.addEventListener("open", function(event) {
+			load_audio_delay();
+		});
+
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
 			const title = data.playing ? data.title : "";
