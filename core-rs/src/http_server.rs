@@ -94,6 +94,8 @@ impl HttpServer {
 	}
 
 	fn handle_websocket(&self, mut stream: TcpStream, header_map: &std::collections::HashMap<String, String>) -> io::Result<()> {
+		//切断の切り分け用に、接続元と切断理由をログへ残す
+		let peer = stream.peer_addr().map(|addr| addr.to_string()).unwrap_or_else(|_| "unknown".to_string());
 		let key = header_map.get("sec-websocket-key").cloned().unwrap_or_default();
 		let accept = base64_encode(&sha1(format!("{}{}", key, WS_GUID).as_bytes()));
 		let response = format!(
@@ -102,6 +104,7 @@ impl HttpServer {
 		);
 		stream.write_all(response.as_bytes())?;
 		stream.flush()?;
+		crate::logger::print(crate::logger::Severity::Info, &format!("WS: 接続 {}", peer));
 		stream.set_read_timeout(Some(Duration::from_millis(200)))?;
 
 		let (tx, rx): (Sender<Vec<u8>>, Receiver<Vec<u8>>) = channel();
@@ -112,9 +115,11 @@ impl HttpServer {
 		version_packet.extend_from_slice(&(self.version.len() as i32).to_be_bytes());
 		version_packet.extend_from_slice(self.version.as_bytes());
 		if send_frame(&mut stream, &version_packet).is_err() {
+			crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (初期送信エラー)", peer));
 			return Ok(());
 		}
 		if send_frame(&mut stream, &webpage_packet(self.webpage_port.load(Ordering::Relaxed))).is_err() {
+			crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (初期送信エラー)", peer));
 			return Ok(());
 		}
 
@@ -124,11 +129,15 @@ impl HttpServer {
 			//送信用キューを先に捌く
 			while let Ok(data) = rx.try_recv() {
 				if send_frame(&mut stream, &data).is_err() {
+					crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (送信エラー)", peer));
 					return Ok(());
 				}
 			}
 			match stream.read(&mut read_buffer) {
-				Ok(0) => return Ok(()),
+				Ok(0) => {
+					crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (相手が切断)", peer));
+					return Ok(());
+				}
 				Ok(n) => {
 					frame_reader.push(&read_buffer[..n]);
 					while let Some((opcode, payload)) = frame_reader.next_frame() {
@@ -146,7 +155,10 @@ impl HttpServer {
 							0x9 => {
 								let _ = send_frame_with_opcode(&mut stream, 0xA, &payload);
 							}
-							0x8 => return Ok(()),
+							0x8 => {
+								crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (Closeフレーム)", peer));
+								return Ok(());
+							}
 							_ => {}
 						}
 					}
@@ -154,7 +166,10 @@ impl HttpServer {
 				Err(e) if e.kind() == io::ErrorKind::WouldBlock || e.kind() == io::ErrorKind::TimedOut => {
 					continue;
 				}
-				Err(_) => return Ok(()),
+				Err(e) => {
+					crate::logger::print(crate::logger::Severity::Info, &format!("WS: 切断 {} (受信エラー: {})", peer, e));
+					return Ok(());
+				}
 			}
 		}
 	}
