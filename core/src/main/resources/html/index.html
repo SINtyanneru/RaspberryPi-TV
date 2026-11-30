@@ -40,7 +40,7 @@
 		</STYLE>
 	</HEAD>
 	<BODY>
-		<H1 CLASS="TITLE">RaspberryPi TV</H1>
+		<H1 CLASS="TITLE">RaspberryPi TV <SPAN ID="VERSION" STYLE="font-size: 0.5em;"></SPAN></H1>
 		<DIV CLASS="MAIN">
 			<TABLE CLASS="CONTROL">
 				<TR>
@@ -113,6 +113,14 @@
 					const type = view.getUint8(0);
 
 					switch (type) {
+						case 0x20: {
+							//バージョン通知。表示と、バージョンアップ検知(キャッシュクリア)に使う
+							const length = view.getInt32(1);
+							const version = new TextDecoder().decode(new Uint8Array(e.data, 5, length));
+							document.getElementById("VERSION").textContent = "V" + version;
+							check_version_upgrade("RTV_CORE_VERSION", version);
+							return;
+						}
 						case 0x31: {
 							const port = view.getInt32(1);
 							//ポートが変わっていないのにsrcを入れ直すとIFRAMEが
@@ -149,6 +157,25 @@
 
 		function send_keycode(keycode) {
 			ws.send(new Uint8Array([0x01, keycode]));
+		}
+
+		//バージョンアップを検知したら、古いページやスクリプトが残らないよう
+		//キャッシュを消して読み直す
+		async function check_version_upgrade(key, version) {
+			const prev = localStorage.getItem(key);
+			localStorage.setItem(key, version);
+			if (prev == null || prev == version) {
+				return;
+			}
+			localStorage.clear();
+			localStorage.setItem(key, version);
+			if (window.caches != null) {
+				const name_list = await caches.keys();
+				for (const name of name_list) {
+					await caches.delete(name);
+				}
+			}
+			location.reload();
 		}
 	</SCRIPT>
 </HTML>

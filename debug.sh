@@ -38,5 +38,5 @@ if [ ! -S "$XDG_RUNTIME_DIR/wayland-rtv" ]; then
 	exit 1
 fi
 
-WAYLAND_DISPLAY=wayland-rtv java -XX:+UseZGC -jar raspberrypi_tv-1.5.0-full.jar --dev
+WAYLAND_DISPLAY=wayland-rtv java -XX:+UseZGC -jar raspberrypi_tv-1.6.0-full.jar --dev
 cd ../

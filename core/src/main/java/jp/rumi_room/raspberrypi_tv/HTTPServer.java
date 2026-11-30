@@ -61,6 +61,8 @@ public class HTTPServer {
 			@Override
 			public void handle(Context ctx) throws Exception {
 				ctx.header("Content-Type", "text/html; charset=UTF-8");
+				//古いページをブラウザに残さない(バージョンアップ時に古い画面で動く事故防止)
+				ctx.header("Cache-Control", "no-cache");
 				ctx.result(Resource.load("/html/index.html").get());
 			}
 		});

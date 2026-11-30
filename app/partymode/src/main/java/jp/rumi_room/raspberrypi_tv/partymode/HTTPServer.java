@@ -132,6 +132,8 @@ public class HTTPServer {
 			@Override
 			public void handle(Context ctx) throws Exception {
 				ctx.header("Content-Type", "text/html; charset=UTF-8");
+				//古いページをブラウザに残さない(バージョンアップ時に古い画面で動く事故防止)
+				ctx.header("Cache-Control", "no-cache");
 				ctx.result(Resource.load("/html/index.html").get());
 			}
 		});
@@ -220,12 +222,12 @@ public class HTTPServer {
 			}
 		});
 
-		//ページを開いた人自身の情報(挨拶表示用)
+		//ページを開いた人自身の情報(挨拶表示用)とバージョン(表示と更新検知用)
 		app.get("/api/self", new Handler() {
 			@Override
 			public void handle(Context ctx) throws Exception {
 				ctx.contentType("application/json");
-				ctx.result("{\"IP\": \"" + ctx.ip() + "\"}");
+				ctx.result("{\"IP\": \"" + ctx.ip() + "\", \"VERSION\": \"" + Main.VERSION + "\"}");
 			}
 		});
 

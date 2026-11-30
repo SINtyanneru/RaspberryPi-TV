@@ -1,6 +1,7 @@
 package jp.rumi_room.raspberrypi_tv.partymode;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.ByteBuffer;
@@ -26,6 +27,8 @@ public class Main {
 	public static Path base_dir;
 	public  static Path cache_dir;
 
+	public static String VERSION = "";
+
 	public static void main(String[] args) throws IOException, InterruptedException{
 		//基準ディレクトリはコアから環境変数RTV_BASE_DIRで渡される。単体起動時はホームを使う。
 		String base_dir_env = System.getenv("RTV_BASE_DIR");
@@ -36,6 +39,18 @@ public class Main {
 		}
 		cache_dir = base_dir.resolve("rtv-cache");
 		Files.createDirectories(cache_dir);
+
+		//バージョンを取得
+		InputStream is = Main.class.getResourceAsStream("/app.properties");
+		if (is != null) {
+			try {
+				Properties p = new Properties();
+				p.load(is);
+				VERSION = p.getProperty("VERSION", VERSION);
+			} finally {
+				is.close();
+			}
+		}
 
 		try {
 			Installer.install();
