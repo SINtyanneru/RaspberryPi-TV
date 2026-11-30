@@ -90,8 +90,17 @@ fn encode_node(value: &RsdfValue, out: &mut Vec<u8>) {
 			out.push(if *b { 0x01 } else { 0x00 });
 		}
 		RsdfValue::Int(n) => {
-			out.push(0x07);
-			out.extend_from_slice(&n.to_be_bytes());
+			//rsdf-javaのエンコーダはIntegerを0x06(i32)、Longを0x07(i64)で出す。
+			//受信側(子アプリ)は(int)キャストで読む箇所があり、i32に収まる値を
+			//i64で送るとLongにデコードされてClassCastExceptionになるため、
+			//i32に収まる値はJava版と同じく0x06で送る
+			if *n >= i32::MIN as i64 && *n <= i32::MAX as i64 {
+				out.push(0x06);
+				out.extend_from_slice(&(*n as i32).to_be_bytes());
+			} else {
+				out.push(0x07);
+				out.extend_from_slice(&n.to_be_bytes());
+			}
 		}
 		RsdfValue::Binary(byte_list) => {
 			out.push(0x10);
@@ -228,5 +237,24 @@ mod test {
 		data.extend_from_slice(&81i32.to_be_bytes());
 		let decoded = decode(&data).unwrap();
 		assert_eq!(decoded.get("PORT").unwrap().as_int(), Some(81));
+	}
+}
+
+#[cfg(test)]
+mod int_width_test {
+	use super::*;
+
+	//i32に収まる整数はタグ0x06、収まらないものは0x07で出ること。
+	//子アプリが(int)キャストで読むため、Java版エンコーダとの一致が要る
+	#[test]
+	fn int_tag_width() {
+		//単独の値には先頭にRSDFマジックが付くので、タグはその直後
+		let small = encode(&RsdfValue::Int(1920));
+		assert_eq!(0x06, small[5]);
+		assert_eq!(5 + 5, small.len());
+
+		let big = encode(&RsdfValue::Int(5000000000));
+		assert_eq!(0x07, big[5]);
+		assert_eq!(5 + 9, big.len());
 	}
 }

@@ -238,6 +238,16 @@ struct backend *create_backend(struct server *server) {
 }
 
 
+//同期モニタ用: 描画が無い間もスロットが古くならないよう、100msごとに書き直す
+static struct wl_event_source *sync_timer_source = NULL;
+
+static int sync_timer_callback(void *data) {
+	(void)data;
+	write_sync_slot(now_nsec());
+	wl_event_source_timer_update(sync_timer_source, 100);
+	return 0;
+}
+
 static int stdin_callback(int fd, uint32_t mask, void *data) {
 	struct server *server = data;
 	if (mask & (WL_EVENT_HANGUP | WL_EVENT_ERROR)) {
@@ -345,6 +355,10 @@ int main(int argc, char **argv) {
 	}
 	struct wl_event_loop *loop = wl_display_get_event_loop(server.display);
 	wl_event_loop_add_fd(loop, STDIN_FILENO, WL_EVENT_READABLE, stdin_callback, &server);
+	sync_timer_source = wl_event_loop_add_timer(loop, sync_timer_callback, NULL);
+	if (sync_timer_source != NULL) {
+		wl_event_source_timer_update(sync_timer_source, 100);
+	}
 	//フレームバッファー受け取りスレッドとの連携（起床パイプとバッファ入れ替え用Mutex）
 	pthread_mutex_init(&server.frame_mutex, NULL);
 	if (pipe(server.wakeup_fd) == 0) {

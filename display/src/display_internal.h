@@ -257,6 +257,11 @@ void schedule_render(struct server *server);
 
 //framebuffer.c: 最後にフレームが表へ入れ替わった時刻(CLOCK_MONOTONIC、ns)
 extern uint64_t last_frame_nsec;
+//framebuffer.c: 表へ入れ替わったフレームの累計(FPS算出用)
+extern uint64_t frame_count;
+
+//render.c: 同期モニタ用スロットへの書き込み(描画時とタイマーから呼ばれる)
+void write_sync_slot(uint64_t render_ns);
 
 //framebuffer.c
 int framebuffer_wakeup_callback(int fd, uint32_t mask, void *data);

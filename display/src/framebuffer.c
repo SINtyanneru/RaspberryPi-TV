@@ -2,6 +2,7 @@
 
 //最後にフレームが表へ入れ替わった時刻(CLOCK_MONOTONIC、ns)。同期モニタ用
 uint64_t last_frame_nsec = 0;
+uint64_t frame_count = 0;
 
 static void framebuffer_socket_path(struct display_object *object, char *buffer, size_t size) {
 	snprintf(buffer, size, "/tmp/rpitv-buffer-%llu.sock", (unsigned long long)object->id);
@@ -144,6 +145,7 @@ static void *framebuffer_reader_main(void *data) {
 		//のが通常の状態なら、固まらずに済むための逃げ道）
 		last_swap_msec = complete_msec;
 		last_frame_nsec = now_nsec();
+		frame_count++;
 		pthread_mutex_lock(&server->frame_mutex);
 		uint8_t *tmp = object->frame_front;
 		object->frame_front = object->frame_back;

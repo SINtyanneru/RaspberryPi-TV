@@ -7,8 +7,23 @@
 		<LINK REL="stylesheet" HREF="https://rumishistem.co.jp/design/rumishistem.css">
 
 		<STYLE>
+			/*画面全体をビューポートに固定する(bodyはスクロールさせず、領域の中だけがスクロールする)*/
+			HTML, BODY{
+				height: 100%;
+			}
+
+			BODY{
+				margin: 0;
+				height: 100vh;
+				height: 100dvh;
+				display: flex;
+				flex-direction: column;
+				overflow: hidden;
+			}
+
 			.TITLE{
 				height: 48px;
+				flex-shrink: 0;
 
 				padding-left: 10px;
 			}
@@ -16,6 +31,7 @@
 			.WELCOME{
 				padding-left: 10px;
 				padding-bottom: 8px;
+				flex-shrink: 0;
 			}
 
 			.WELCOME IMG{
@@ -24,34 +40,168 @@
 				vertical-align: middle;
 			}
 
-			/*キューと同期モニタを左右に分ける(スマホでは縦積み)*/
+			/*キューとメトリクスで、操作パネルの残りの面積を専有する(スマホではタブ化)*/
 			.LOWER{
 				display: flex;
 				gap: 10px;
-				align-items: flex-start;
+				flex: 1;
+				min-height: 0;
+			}
+
+			/*タブのバー(PCでは出さない。スマホのメディアクリエで表示する)*/
+			.LOWER_TABS{
+				display: none;
 			}
 
 			.QUEUE_AREA{
 				flex: 3;
 				min-width: 0;
+				margin: 0;
+				display: flex;
+				flex-direction: column;
+				overflow: hidden;
 			}
 
-			.SYNC_AREA{
+			#QUEUE_LIST{
+				flex: 1;
+				min-height: 0;
+				overflow-y: auto;
+			}
+
+			.METRICS_AREA{
 				flex: 2;
 				min-width: 0;
+				margin: 0;
+				overflow-y: auto;
 			}
 
-			.SYNC_AREA > DIV{
-				white-space: nowrap;
+			.METRICS_AREA FIELDSET{
+				border: 1px solid #888888;
+				border-radius: 6px;
+				margin: 0 0 10px 0;
+				padding: 6px 10px 10px 10px;
+			}
+
+			.METRICS_AREA LEGEND{
+				font-weight: bold;
+				padding: 0 4px;
+			}
+
+			/*同期ゲージと使用率バーの共通部品*/
+			.GAUGE_ROW{
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				margin: 5px 0;
+			}
+
+			.GAUGE_LABEL{
+				width: 84px;
+				flex-shrink: 0;
+			}
+
+			.GAUGE{
+				flex: 1;
+				height: 12px;
+				background: rgba(128, 128, 128, 0.25);
+				border-radius: 6px;
 				overflow: hidden;
-				text-overflow: ellipsis;
+				position: relative;
+			}
+
+			.GAUGE_BAR{
+				height: 100%;
+				width: 0%;
+				background: #4caf50;
+				transition: width 0.3s;
+			}
+
+			/*同期ゲージの基準線(真ん中=partymodeの時刻)*/
+			.GAUGE_CENTER{
+				position: absolute;
+				left: 50%;
+				top: 0;
+				bottom: 0;
+				width: 2px;
+				margin-left: -1px;
+				background: #888888;
+				z-index: 2;
+			}
+
+			/*同期ゲージのバー(基準線から左右へ伸びる)*/
+			.GAUGE_BAR.CENTERED{
+				position: absolute;
+				top: 0;
+				transition: width 0.3s, left 0.3s;
+			}
+
+			.GAUGE_BAR.AHEAD{
+				background: #4caf50;
+			}
+
+			.GAUGE_BAR.BEHIND{
+				background: #f44336;
+			}
+
+			.GAUGE_BAR.WARN{
+				background: #ff9800;
+			}
+
+			.GAUGE_BAR.BAD{
+				background: #f44336;
+			}
+
+			.GAUGE_TEXT{
+				font-size: 12px;
+				white-space: nowrap;
+			}
+
+			.PERF_ROW{
+				margin: 8px 0;
+			}
+
+			.PERF_LABEL{
+				font-size: 12px;
+				display: flex;
+				justify-content: space-between;
+				margin-bottom: 2px;
+			}
+
+			.PERF_ROW CANVAS{
+				width: 100%;
+				height: 36px;
+				display: block;
+			}
+
+			.CPU_CORE_ROW{
+				display: flex;
+				align-items: center;
+				gap: 8px;
+				margin: 3px 0;
+				font-size: 12px;
+			}
+
+			.CPU_CORE_ROW .GAUGE_LABEL{
+				width: 48px;
+			}
+
+			.FPS_VALUE{
+				font-size: 32px;
+				font-weight: bold;
 			}
 
 			.MAIN{
 				display: flex;
 				flex-direction: column;
+				flex: 1;
+				min-height: 0;
 
 				padding: 10px;
+			}
+
+			/*操作パネルは今まで通りの大きさで固定する*/
+			.MAIN > .PLATE{
+				flex-shrink: 0;
 			}
 
 			.ADD_DIALOG{
@@ -225,11 +375,40 @@
 					flex-direction: column;
 				}
 
-				.QUEUE_AREA, .SYNC_AREA{
+				/*キューとメトリクスをタブで切り替える(選ばれていない方は出さない)*/
+				.LOWER_TABS{
+					display: flex;
+					gap: 8px;
+					flex-shrink: 0;
+				}
+
+				.LOWER_TAB{
+					flex: 1;
+				}
+
+				.LOWER_TAB.ACTIVE{
+					background: var(--secondary-color);
+					font-weight: bold;
+				}
+
+				.LOWER[data-tab="queue"] .METRICS_AREA{
+					display: none;
+				}
+
+				.LOWER[data-tab="metrics"] .QUEUE_AREA{
+					display: none;
+				}
+
+				.QUEUE_AREA, .METRICS_AREA{
 					width: 100%;
+					flex: 1;
+					min-height: 0;
 				}
 				.PLATE{
 					margin: 0.5em 0;
+				}
+				.LOWER .PLATE{
+					margin: 0;
 				}
 
 				BUTTON{
@@ -295,22 +474,64 @@
 				<DIV>
 					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
 				</DIV>
-				<DIV>
-					音声のずれ(+で遅らせる): <BUTTON onclick="change_audio_delay(-20)">-20ms</BUTTON> <SPAN ID="AUDIO_DELAY">-</SPAN> <BUTTON onclick="change_audio_delay(20)">+20ms</BUTTON>
-				</DIV>
 			</DIV>
-			<DIV CLASS="LOWER">
+			<DIV CLASS="LOWER" ID="LOWER" DATA-TAB="queue">
+				<DIV CLASS="LOWER_TABS">
+					<BUTTON ID="TAB_QUEUE" CLASS="LOWER_TAB ACTIVE" onclick="switch_lower_tab('queue')">キュー</BUTTON>
+					<BUTTON ID="TAB_METRICS" CLASS="LOWER_TAB" onclick="switch_lower_tab('metrics')">メトリクス</BUTTON>
+				</DIV>
 				<DIV CLASS="PLATE QUEUE_AREA">
 					<DIV>
 						<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
 					</DIV>
 					<DIV ID="QUEUE_LIST"></DIV>
 				</DIV>
-				<DIV CLASS="PLATE SYNC_AREA">
-					<DIV><B>同期モニタ</B></DIV>
-					<DIV>コア: <SPAN ID="SYNC_CORE">-</SPAN></DIV>
-					<DIV>partymode: <SPAN ID="SYNC_PARTYMODE">-</SPAN></DIV>
-					<DIV>display: <SPAN ID="SYNC_DISPLAY">-</SPAN></DIV>
+				<DIV CLASS="PLATE METRICS_AREA">
+					<DIV><B>メトリクス</B></DIV>
+					<FIELDSET>
+						<LEGEND>同期</LEGEND>
+						<DIV CLASS="GAUGE_ROW">
+							<DIV CLASS="GAUGE_LABEL">Core</DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_CORE"></DIV></DIV>
+							<DIV CLASS="GAUGE_TEXT" ID="SYNC_CORE">-</DIV>
+						</DIV>
+						<DIV CLASS="GAUGE_ROW">
+							<DIV CLASS="GAUGE_LABEL">partymode</DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_PARTYMODE"></DIV></DIV>
+							<DIV CLASS="GAUGE_TEXT" ID="SYNC_PARTYMODE">-</DIV>
+						</DIV>
+						<DIV CLASS="GAUGE_ROW">
+							<DIV CLASS="GAUGE_LABEL">display</DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_DISPLAY"></DIV></DIV>
+							<DIV CLASS="GAUGE_TEXT" ID="SYNC_DISPLAY">-</DIV>
+						</DIV>
+					</FIELDSET>
+					<FIELDSET>
+						<LEGEND>パフォーマンス</LEGEND>
+						<DIV CLASS="PERF_ROW">
+							<DIV CLASS="PERF_LABEL"><SPAN>CPU</SPAN><SPAN ID="CPU_TEXT">-</SPAN></DIV>
+							<CANVAS ID="CPU_GRAPH" WIDTH="300" HEIGHT="36"></CANVAS>
+							<DIV ID="CPU_CORE_LIST"></DIV>
+						</DIV>
+						<DIV CLASS="PERF_ROW">
+							<DIV CLASS="PERF_LABEL"><SPAN>メモリ</SPAN><SPAN ID="MEMORY_TEXT">-</SPAN></DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="MEMORY_BAR"></DIV></DIV>
+						</DIV>
+						<DIV CLASS="PERF_ROW">
+							<DIV CLASS="PERF_LABEL"><SPAN>ディスク</SPAN><SPAN ID="DISK_TEXT">-</SPAN></DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="DISK_BAR"></DIV></DIV>
+						</DIV>
+						<DIV CLASS="PERF_ROW">
+							<DIV CLASS="PERF_LABEL"><SPAN>ネットワーク</SPAN><SPAN ID="NET_TEXT">-</SPAN></DIV>
+							<CANVAS ID="NET_GRAPH" WIDTH="300" HEIGHT="36"></CANVAS>
+						</DIV>
+					</FIELDSET>
+					<FIELDSET>
+						<LEGEND>FPS</LEGEND>
+						<DIV><SPAN CLASS="FPS_VALUE" ID="FPS_VALUE">-</SPAN> fps</DIV>
+						<DIV>コーデック: <SPAN ID="VIDEO_CODEC">-</SPAN></DIV>
+						<DIV>動画のフレームレート: <SPAN ID="VIDEO_FPS">-</SPAN></DIV>
+					</FIELDSET>
 				</DIV>
 			</DIV>
 		</DIV>
@@ -575,16 +796,9 @@
 			seeking = false;
 		});
 
-		load_audio_delay();
 		load_self();
 
 		const source = new EventSource("/api/sse");
-
-		//SSEがつながるたび(初回と、アプリ再起動後の再接続の両方)に遅延を取り直す
-		//(ページを開いたままアプリが再起動すると、表示だけ古い値に残るため)
-		source.addEventListener("open", function(event) {
-			load_audio_delay();
-		});
 
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
@@ -595,15 +809,6 @@
 				setup_telop(document.getElementById("NOW_PLAYING_SCROLL"), document.getElementById("NOW_PLAYING"), "now_playing:" + title);
 			}
 			document.getElementById("NOW_LIVE").style.display = data.live ? "" : "none";
-			if (data.sync) {
-				document.getElementById("SYNC_CORE").textContent = format_sync(data.sync.core);
-				document.getElementById("SYNC_PARTYMODE").textContent = format_sync(data.sync.partymode);
-				let display_text = format_sync(data.sync.display);
-				if (data.sync.display && data.sync.display.frame_age_ms != null) {
-					display_text += " フレーム" + data.sync.display.frame_age_ms + "ms前";
-				}
-				document.getElementById("SYNC_DISPLAY").textContent = display_text;
-			}
 			const new_playing_index = data.playing ? data.index : -1;
 			if (new_playing_index != playing_index) {
 				playing_index = new_playing_index;
@@ -621,6 +826,203 @@
 		source.addEventListener("playqueue", function(event) {
 			render_queue(JSON.parse(event.data));
 		});
+
+		//メトリクス(1秒ごとに届く): 同期ゲージ、パフォーマンスのグラフ、FPSを更新する
+		source.addEventListener("metrics", function(event) {
+			const data = JSON.parse(event.data);
+			if (data.sync) {
+				//基準はpartymodeの時刻(ズレ0)。coreとdisplayの進み・遅れを出す
+				const base_ns = data.sync.partymode ? data.sync.partymode.time_ns : null;
+				set_sync_gauge("CORE", data.sync.core, base_ns);
+				set_sync_gauge("PARTYMODE", data.sync.partymode, base_ns);
+				set_sync_gauge("DISPLAY", data.sync.display, base_ns);
+				if (data.sync.display && data.sync.display.frame_age_ms != null) {
+					document.getElementById("SYNC_DISPLAY").textContent += " フレーム" + data.sync.display.frame_age_ms + "ms前";
+				}
+			}
+			if (data.cpu_total != null) {
+				cpu_history.push(data.cpu_total);
+				if (cpu_history.length > HISTORY_LEN) {
+					cpu_history.shift();
+				}
+				draw_graph("CPU_GRAPH", [{ data: cpu_history, color: "#4caf50" }], 100);
+				document.getElementById("CPU_TEXT").textContent = data.cpu_total.toFixed(1) + "%";
+			}
+			if (data.cpu_core_list) {
+				render_cpu_core_list(data.cpu_core_list);
+			}
+			if (data.memory) {
+				document.getElementById("MEMORY_TEXT").textContent = data.memory.percent.toFixed(1) + "% (" + format_pair(data.memory.total, data.memory.used) + ")";
+				set_bar("MEMORY_BAR", data.memory.percent, 80, 95);
+			}
+			if (data.disk) {
+				document.getElementById("DISK_TEXT").textContent = data.disk.percent.toFixed(1) + "% (" + format_pair(data.disk.total, data.disk.used) + ")";
+				set_bar("DISK_BAR", data.disk.percent, 80, 95);
+			}
+			if (data.network) {
+				net_rx_history.push(data.network.rx_per_sec);
+				net_tx_history.push(data.network.tx_per_sec);
+				if (net_rx_history.length > HISTORY_LEN) {
+					net_rx_history.shift();
+					net_tx_history.shift();
+				}
+				draw_graph("NET_GRAPH", [
+					{ data: net_rx_history, color: "#4caf50" },
+					{ data: net_tx_history, color: "#2196f3" }
+				], 0);
+				document.getElementById("NET_TEXT").textContent = "↓" + format_rate(data.network.rx_per_sec) + " ↑" + format_rate(data.network.tx_per_sec);
+			}
+			if (data.fps != null) {
+				document.getElementById("FPS_VALUE").textContent = data.fps.toFixed(1);
+			}
+			if (data.video) {
+				document.getElementById("VIDEO_CODEC").textContent = data.video.codec != null ? data.video.codec : "-";
+				document.getElementById("VIDEO_FPS").textContent = data.video.fps != null ? data.video.fps.toFixed(2) + " fps" : "-";
+			} else {
+				document.getElementById("VIDEO_CODEC").textContent = "-";
+				document.getElementById("VIDEO_FPS").textContent = "-";
+			}
+		});
+
+		const HISTORY_LEN = 60;
+		let cpu_history = [];
+		let net_rx_history = [];
+		let net_tx_history = [];
+
+		//同期ゲージのフルスケール(±このmsで端まで振れる)
+		const SYNC_SCALE_MS = 250;
+
+		//同期ゲージ1本を更新する。真ん中が基準(partymodeの時刻)。
+		//基準より進んでいたら右へ緑、遅れていたら左へ赤にバーが伸びる
+		function set_sync_gauge(name, entry, base_ns) {
+			const bar = document.getElementById("GAUGE_" + name);
+			let text = format_sync(entry);
+			if (!entry || base_ns == null) {
+				bar.style.left = "50%";
+				bar.style.width = "0%";
+				document.getElementById("SYNC_" + name).textContent = text;
+				return;
+			}
+			const offset_ms = Math.round((entry.time_ns - base_ns) / 1000000);
+			if (name != "PARTYMODE") {
+				text += " (" + (offset_ms >= 0 ? "+" : "") + offset_ms + "ms)";
+			}
+			document.getElementById("SYNC_" + name).textContent = text;
+			const ratio = Math.min(1, Math.abs(offset_ms) / SYNC_SCALE_MS) * 50;
+			bar.className = "GAUGE_BAR CENTERED " + (offset_ms >= 0 ? "AHEAD" : "BEHIND");
+			if (offset_ms >= 0) {
+				bar.style.left = "50%";
+				bar.style.width = ratio + "%";
+			} else {
+				bar.style.left = (50 - ratio) + "%";
+				bar.style.width = ratio + "%";
+			}
+		}
+
+		//バーの幅(%)と色(緑→橙→赤)を設定する(色の境界は用途ごとに変えられる)
+		function set_bar(id, percent, warn_at = 30, bad_at = 60) {
+			const bar = document.getElementById(id);
+			bar.style.width = Math.min(100, Math.max(0, percent)) + "%";
+			bar.className = "GAUGE_BAR" + (percent >= bad_at ? " BAD" : percent >= warn_at ? " WARN" : "");
+		}
+
+		//CPUコアごとの使用率の行を更新する(コア数が変わった時だけ作り直す)
+		let cpu_core_count = -1;
+		function render_cpu_core_list(list) {
+			const container = document.getElementById("CPU_CORE_LIST");
+			if (list.length != cpu_core_count) {
+				cpu_core_count = list.length;
+				container.innerHTML = "";
+				for (let i = 0; i < list.length; i++) {
+					const row = document.createElement("DIV");
+					row.className = "CPU_CORE_ROW";
+					const label = document.createElement("DIV");
+					label.className = "GAUGE_LABEL";
+					label.textContent = "コア" + i;
+					const gauge = document.createElement("DIV");
+					gauge.className = "GAUGE";
+					const bar = document.createElement("DIV");
+					bar.className = "GAUGE_BAR";
+					bar.id = "CPU_CORE_BAR_" + i;
+					gauge.appendChild(bar);
+					const text = document.createElement("DIV");
+					text.className = "GAUGE_TEXT";
+					text.id = "CPU_CORE_TEXT_" + i;
+					row.appendChild(label);
+					row.appendChild(gauge);
+					row.appendChild(text);
+					container.appendChild(row);
+				}
+			}
+			for (let i = 0; i < list.length; i++) {
+				set_bar("CPU_CORE_BAR_" + i, list[i], 80, 95);
+				document.getElementById("CPU_CORE_TEXT_" + i).textContent = list[i].toFixed(1) + "%";
+			}
+		}
+
+		//履歴の折れ線グラフを描く(maxが0ならデータの最大値で自動スケール)
+		function draw_graph(canvas_id, series_list, max_fixed) {
+			const canvas = document.getElementById(canvas_id);
+			const ctx = canvas.getContext("2d");
+			const width = canvas.width;
+			const height = canvas.height;
+			let max = max_fixed;
+			if (max <= 0) {
+				max = 1;
+				for (const series of series_list) {
+					for (const value of series.data) {
+						if (value > max) {
+							max = value;
+						}
+					}
+				}
+			}
+			ctx.clearRect(0, 0, width, height);
+			for (const series of series_list) {
+				ctx.beginPath();
+				ctx.strokeStyle = series.color;
+				ctx.lineWidth = 1.5;
+				const data = series.data;
+				for (let i = 0; i < data.length; i++) {
+					const x = data.length <= 1 ? 0 : i / (HISTORY_LEN - 1) * width;
+					const y = height - Math.min(1, data[i] / max) * (height - 2) - 1;
+					if (i == 0) {
+						ctx.moveTo(x, y);
+					} else {
+						ctx.lineTo(x, y);
+					}
+				}
+				ctx.stroke();
+			}
+		}
+
+		//容量の組(全体\使用中)を、全体に合わせた単位で出す。例: 8GiB\4GiB
+		function format_pair(total, used) {
+			const unit_list = ["B", "KiB", "MiB", "GiB", "TiB"];
+			let unit = 0;
+			let total_value = total;
+			while (total_value >= 1024 && unit < unit_list.length - 1) {
+				total_value /= 1024;
+				unit++;
+			}
+			const used_value = used / Math.pow(1024, unit);
+			return trim_number(total_value) + unit_list[unit] + "\\" + trim_number(used_value) + unit_list[unit];
+		}
+
+		function trim_number(value) {
+			return String(Math.round(value * 100) / 100);
+		}
+
+		//通信量(バイト/秒)を見やすい単位で出す
+		function format_rate(per_sec) {
+			if (per_sec >= 1024 * 1024) {
+				return trim_number(per_sec / 1024 / 1024) + "MiB/s";
+			}
+			if (per_sec >= 1024) {
+				return trim_number(per_sec / 1024) + "KiB/s";
+			}
+			return per_sec + "B/s";
+		}
 
 		async function control(name) {
 			await fetch("/api/" + name, {
@@ -660,29 +1062,11 @@
 			}
 		}
 
-		let audio_delay_ms = 0;
-
-		//音声の遅延を読み込む
-		async function load_audio_delay() {
-			const res = await fetch("/api/audio_delay");
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
-		}
-
-		//音声の遅延を変更する(再生中はその場で反映される)
-		async function change_audio_delay(delta) {
-			const res = await fetch("/api/audio_delay", {
-				method: "POST",
-				body: JSON.stringify(
-					{
-						"DELAY_MS": audio_delay_ms + delta
-					}
-				)
-			});
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
+		//スマホ用: キューとメトリクスのタブを切り替える(PCではタブ自体が出ない)
+		function switch_lower_tab(tab) {
+			document.getElementById("LOWER").dataset.tab = tab;
+			document.getElementById("TAB_QUEUE").classList.toggle("ACTIVE", tab == "queue");
+			document.getElementById("TAB_METRICS").classList.toggle("ACTIVE", tab == "metrics");
 		}
 
 		//キューの編集(結果はSSEのplayqueueで反映される)

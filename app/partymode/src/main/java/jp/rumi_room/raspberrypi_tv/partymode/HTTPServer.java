@@ -133,6 +133,35 @@ public class HTTPServer {
 		}
 	}
 
+	private static final Metrics metrics = new Metrics();
+
+	//メトリクス(同期状態・パフォーマンス・FPS)を組み立ててSSEで送る。
+	//クライアントが居なくてもサンプルだけは進める(差分の基準を新しく保つため)
+	private static void broadcast_metrics() {
+		try {
+			Map<String, Object> payload = new HashMap<>();
+			payload.put("sync", build_sync());
+			payload.putAll(metrics.sample());
+			if (Player.get_playing_id() != null) {
+				Map<String, Object> video = new HashMap<>();
+				video.put("codec", Player.get_video_codec());
+				video.put("fps", Player.get_video_fps());
+				payload.put("video", video);
+			}
+			if (sse_client_list.isEmpty()) {
+				return;
+			}
+			String json = OM.writeValueAsString(payload);
+			for (SseClient client : sse_client_list) {
+				try {
+					client.sendEvent("metrics", json);
+				} catch (Exception ignored) {
+				}
+			}
+		} catch (Exception ignored) {
+		}
+	}
+
 	public static void start() {
 		try {
 			start_server();
@@ -151,6 +180,22 @@ public class HTTPServer {
 
 	private static void start_server() {
 		Javalin app = Javalin.create().start(81);
+
+		//メトリクスを1秒ごとに送る
+		Thread metrics_thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				while (true) {
+					try {
+						Thread.sleep(1000);
+					} catch (InterruptedException ignored) {
+					}
+					broadcast_metrics();
+				}
+			}
+		});
+		metrics_thread.setDaemon(true);
+		metrics_thread.start();
 
 		app.get("/", new Handler() {
 			@Override
@@ -412,31 +457,6 @@ public class HTTPServer {
 				Player.seek(root.get("position_ms").asLong());
 				ctx.status(200);
 				ctx.result("{\"STATUS\": true}");
-			}
-		});
-
-		app.get("/api/audio_delay", new Handler() {
-			@Override
-			public void handle(Context ctx) throws Exception {
-				ctx.status(200);
-				ctx.result("{\"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
-			}
-		});
-
-		app.post("/api/audio_delay", new Handler() {
-			@Override
-			public void handle(Context ctx) throws Exception {
-				JsonNode root;
-				try {
-					root = OM.readTree(ctx.body());
-				} catch (JsonProcessingException e) {
-					ctx.status(400);
-					return;
-				}
-
-				Player.set_audio_delay_ms(root.get("DELAY_MS").asInt());
-				ctx.status(200);
-				ctx.result("{\"STATUS\": true, \"DELAY_MS\": " + Player.get_audio_delay_ms() + "}");
 			}
 		});
 

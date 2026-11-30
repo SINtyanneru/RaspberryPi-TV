@@ -18,16 +18,18 @@ uint64_t now_nsec(void) {
 	return (uint64_t)ts.tv_sec * 1000000000 + (uint64_t)ts.tv_nsec;
 }
 
-//同期モニタ用の共有スロット(tmpfs)へ、描画時刻と最終フレーム到着時刻を書く。
-//各プロセスが時刻を取得するたびに自分のスロットへ書いておき、partymodeの
-//WebUIが読み比べて「各プロセスが生きて時刻を取り続けているか」を見せる
-static void write_sync_slot(uint64_t render_ns) {
+//同期モニタ用の共有スロット(tmpfs)へ、描画時刻と最終フレーム到着時刻、
+//入れ替わったフレームの累計を書く。各プロセスが時刻を取得するたびに自分の
+//スロットへ書いておき、partymodeのWebUIが読み比べて「各プロセスが生きて
+//時刻を取り続けているか」を見せる。描画が無い間も古く見えないよう、
+//main.cのタイマーからも100msごとに呼ばれる
+void write_sync_slot(uint64_t render_ns) {
 	mkdir("/dev/shm/rtv-sync", 0777);
 	FILE *fp = fopen("/dev/shm/rtv-sync/display.tmp", "w");
 	if (fp == NULL) {
 		return;
 	}
-	fprintf(fp, "%llu %llu", (unsigned long long)render_ns, (unsigned long long)last_frame_nsec);
+	fprintf(fp, "%llu %llu %llu", (unsigned long long)render_ns, (unsigned long long)last_frame_nsec, (unsigned long long)frame_count);
 	fclose(fp);
 	rename("/dev/shm/rtv-sync/display.tmp", "/dev/shm/rtv-sync/display");
 }

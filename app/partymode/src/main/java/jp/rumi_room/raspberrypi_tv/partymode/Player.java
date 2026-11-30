@@ -38,6 +38,9 @@ public class Player {
 	private static AtomicReference<UUID> playing_id = new AtomicReference<>(null);
 	private static AtomicLong play_position_ms = new AtomicLong(0);
 	private static AtomicLong play_duration_ms = new AtomicLong(0);
+	//再生中の動画自体の情報(WebUIのFPSグループ表示用)
+	private static AtomicReference<String> video_codec = new AtomicReference<>(null);
+	private static AtomicReference<Double> video_fps = new AtomicReference<>(null);
 	//再生時計。システム時計(System.nanoTime、ナノ秒)を唯一の基準にして、
 	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)
 	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime、
@@ -59,64 +62,6 @@ public class Player {
 	//音声の出力先(ALSAのHDMIデバイス。動画再生とテストトーンで共用)
 	//PipeWire経由ではvc4のHDMIから音が出なかったため、ffmpegから直接ALSAへ出す
 	private final static String AUDIO_DEVICE = detect_audio_device();
-
-	//音声をずらす量(ms)。正で遅らせる・負で先に出す。映像はデコード・変換と
-	//フレームバッファー経由の分だけ遅れて出るので、通常は音声を遅らせて合わせるが、
-	//テレビ側の遅れが大きい場合は音声を先に出す方にも振れるようにしてある。
-	//遅れ方はマシンやテレビで違うので固定値にはせず、WebUIから調整して保存する
-	private static AtomicInteger audio_delay_ms = new AtomicInteger(load_audio_delay_ms());
-
-	//音声遅延の保存先。base_dirはコアと全子アプリの共用ルートなので直下には置かず、
-	//partymode専用ディレクトリの中に置く(アップデートでプログラムを入れ替えても残る場所)
-	private static Path audio_delay_file() {
-		return Main.base_dir.resolve("partymode").resolve("audio_delay_ms.txt");
-	}
-
-	//保存済みの音声遅延を読む(無ければ既定値80ms)
-	private static int load_audio_delay_ms() {
-		Path file = audio_delay_file();
-		if (Files.exists(file) == false) {
-			//旧保存先(base_dir直下)に残っていればそちらを読む
-			file = Main.base_dir.resolve("audio_delay_ms.txt");
-		}
-		try {
-			int value = Integer.parseInt(Files.readString(file).trim());
-			if (value < -2000) {
-				return -2000;
-			}
-			if (value > 2000) {
-				return 2000;
-			}
-			return value;
-		} catch (Exception e) {
-			return 80;
-		}
-	}
-
-	public static int get_audio_delay_ms() {
-		return audio_delay_ms.get();
-	}
-
-	//音声のずれを変更する(保存して、再生中なら現在位置から再生し直して即反映する)
-	public static void set_audio_delay_ms(int value) {
-		if (value < -2000) {
-			value = -2000;
-		}
-		if (value > 2000) {
-			value = 2000;
-		}
-		audio_delay_ms.set(value);
-		try {
-			Path file = audio_delay_file();
-			Files.createDirectories(file.getParent());
-			Files.writeString(file, String.valueOf(value));
-		} catch (Exception e) {
-			//保存できなくても今回の変更は反映する
-		}
-		if (playing_id.get() != null && playing_process.get() != null) {
-			seek_internal(play_position_ms.get());
-		}
-	}
 
 	//動画が自然に終わって次の動画へ続く時に入れる間(ms)
 	private final static long NEXT_WAIT_MS = 500;
@@ -491,6 +436,61 @@ public class Player {
 		}
 	}
 
+	public static String get_video_codec() {
+		return video_codec.get();
+	}
+
+	public static Double get_video_fps() {
+		return video_fps.get();
+	}
+
+	//フレームレート表記("30000/1001")を数値(fps)にする。読めなければ0
+	static double parse_frame_rate(String text) {
+		try {
+			String[] part_list = text.trim().split("/");
+			double numerator = Double.parseDouble(part_list[0]);
+			if (part_list.length < 2) {
+				return numerator;
+			}
+			double denominator = Double.parseDouble(part_list[1]);
+			if (denominator == 0) {
+				return 0;
+			}
+			return numerator / denominator;
+		} catch (Exception ex) {
+			return 0;
+		}
+	}
+
+	//再生中の動画のコーデックとフレームレートをffprobeで取得して保持する(ローカルファイルのみ)
+	private static void probe_video_info(PlayItem pi) {
+		video_codec.set(null);
+		video_fps.set(null);
+		if (pi.get_live()) {
+			return;
+		}
+		try {
+			Process process = new ProcessBuilder("ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,avg_frame_rate", "-of", "json", pi.get_file_path().toString()).start();
+			JsonNode root = OM.readTree(process.getInputStream());
+			process.waitFor();
+			JsonNode stream_list = root.get("streams");
+			if (stream_list != null && stream_list.size() > 0) {
+				JsonNode stream = stream_list.get(0);
+				if (stream.hasNonNull("codec_name")) {
+					video_codec.set(stream.get("codec_name").asText());
+				}
+				if (stream.hasNonNull("avg_frame_rate")) {
+					double fps = parse_frame_rate(stream.get("avg_frame_rate").asText());
+					if (fps > 0) {
+						video_fps.set(Math.round(fps * 100) / 100.0);
+					}
+				}
+			}
+		} catch (Exception ignored) {
+			//取れなければ表示だけ「-」になる
+		}
+	}
+
 	//ファイルの長さを取得する(取得できなければ0)
 	private static long probe_duration_ms(PlayItem pi) {
 		//ライブは長さが無い
@@ -739,6 +739,7 @@ public class Player {
 				playing_id.set(pi.get_id());
 				play_position_ms.set(0);
 				play_duration_ms.set(probe_duration_ms(pi));
+				probe_video_info(pi);
 				notify_position();
 				load_subtitles(pi);
 
@@ -751,7 +752,7 @@ public class Player {
 				int exit_code = 0;
 				long start_offset_ms = 0;
 				while (true) {
-					List<String> command = FfmpegCommand.build(pi, stream_url_list, start_offset_ms, hw_decoder, AUDIO_DEVICE, audio_delay_ms.get());
+					List<String> command = FfmpegCommand.build(pi, stream_url_list, start_offset_ms, hw_decoder, AUDIO_DEVICE);
 
 					play_position_ms.set(start_offset_ms);
 					//再生時計をこの位置からシステム時計で進め始める
@@ -808,6 +809,8 @@ public class Player {
 				}
 
 				playing_id.set(null);
+				video_codec.set(null);
+				video_fps.set(null);
 				subtitle_list.set(new ArrayList<>());
 				subtitle_selected.set(-1);
 				Subtitle.clear_cue();

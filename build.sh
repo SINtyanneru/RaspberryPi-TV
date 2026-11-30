@@ -7,7 +7,7 @@ if [ "$1" = "clean" ]; then
 	./display/build.sh clean
 	./hdmi-cec/build.sh clean
 	if command -v cargo >/dev/null 2>&1; then
-		(cd core-rs && cargo clean)
+		(cd core && cargo clean)
 	fi
 	rm -rf build
 	exit 0
@@ -19,8 +19,8 @@ mkdir -p build
 
 #core（Rust）をcargoでビルドし、バイナリをbuild/へコピーする
 if command -v cargo >/dev/null 2>&1; then
-	(cd core-rs && cargo build --release)
-	cp core-rs/target/release/raspberrypi-tv-core build/
+	(cd core && cargo build --release)
+	cp core/target/release/raspberrypi-tv-core build/
 	echo "built: raspberrypi-tv-core"
 else
 	echo "core: cargo not found; skipping raspberrypi-tv-core"
