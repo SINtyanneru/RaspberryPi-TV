@@ -4,7 +4,7 @@
 	<groupId>jp.rumi_room.raspberrypi_tv</groupId>
 	<artifactId>fontviewer</artifactId>
 	<packaging>jar</packaging>
-	<version>1.0.0</version>
+	<version>1.1.0</version>
 	<name>fontviewer</name>
 	<url>http://maven.apache.org</url>
 
