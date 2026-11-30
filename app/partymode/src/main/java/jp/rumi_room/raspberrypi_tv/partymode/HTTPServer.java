@@ -80,6 +80,30 @@ public class HTTPServer {
 	}
 
 	//パスパラメータのIDをUUIDとして読む(読めなければnull)
+	//各プロセスの共有スロットを読み、同期モニタ用のデータを組み立てる
+	private static Map<String, Object> build_sync() {
+		Map<String, Object> sync = new HashMap<>();
+		long now_ns = System.nanoTime();
+		String[] name_list = { "core", "partymode", "display" };
+		for (String name : name_list) {
+			long[] value_list = SyncSlot.read(name);
+			if (value_list == null || value_list.length == 0) {
+				continue;
+			}
+			Map<String, Object> entry = new HashMap<>();
+			entry.put("time_ns", value_list[0]);
+			entry.put("age_ms", (now_ns - value_list[0]) / 1000000L);
+			if (name.equals("partymode") && value_list.length > 1) {
+				entry.put("position_ms", value_list[1]);
+			}
+			if (name.equals("display") && value_list.length > 1 && value_list[1] != 0) {
+				entry.put("frame_age_ms", (now_ns - value_list[1]) / 1000000L);
+			}
+			sync.put(name, entry);
+		}
+		return sync;
+	}
+
 	private static UUID parse_id(Context ctx) {
 		try {
 			return UUID.fromString(ctx.pathParam("id"));
@@ -550,6 +574,7 @@ public class HTTPServer {
 							payload.put("subtitle_selected", Player.get_subtitle_selected());
 							payload.put("position_ms", Player.get_position_ms());
 							payload.put("duration_ms", Player.get_duration_ms());
+							payload.put("sync", build_sync());
 							client.sendEvent("playtime", OM.writeValueAsString(payload));
 						} catch (Exception ex) {
 						}

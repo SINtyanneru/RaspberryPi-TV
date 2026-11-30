@@ -618,6 +618,8 @@ public class Player {
 			public void run() {
 				long last_notify_ms = -1;
 				while (true) {
+					//同期モニタ用に、時刻を取得するたびに共有スロットへ書く
+					SyncSlot.write("partymode", System.nanoTime() + " " + play_position_ms.get());
 					if (playing_id.get() != null) {
 						long position_ms = clock_position_ms();
 						play_position_ms.set(position_ms);
