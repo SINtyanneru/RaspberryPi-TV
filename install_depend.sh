@@ -15,7 +15,8 @@ sudo apt-get install -y \
 	openjdk-25-jdk-headless maven \
 	git \
 	ffmpeg python3-pip \
-	curl unzip fontconfig
+	curl unzip fontconfig \
+	fonts-noto-cjk fonts-noto-core
 
 #libp8-platform-devとlibudev-devは、libcec.pcのRequiresを
 #pkg-configで解決するために必要（無くてもbuild.sh側で回避はできる）。
@@ -25,6 +26,10 @@ sudo apt-get install -y \
 #ここではpython3-pipだけを用意する。
 #音声出力はffmpegのALSA出力でHDMIへ直接出す（PipeWire経由では音が出なかったため、音声サーバーは使わない）。
 #音量はコアがCECでテレビ側を操作する。
+
+#フォールバックフォント（上のapt行のfonts-noto-cjk / fonts-noto-core）:
+#UDEV Gothicに無い文字はdisplayがfontconfigでその文字を持つフォントを探して描く。
+#fonts-noto-cjk=韓国語・中国語簡体字/繁体字、fonts-noto-core=アラビア語・ヘブライ語・拡張ラテン文字（エスペラント語のĉやフランス語のœなど）。
 
 #UDEV Gothic（テキスト描画用フォント。aptには無いのでGitHubから入れる）
 #通常版は全角スペースが可視化されるので、可視化されない版(HS)を使う

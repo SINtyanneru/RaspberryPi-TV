@@ -215,6 +215,13 @@ struct server {
 	FT_Library ft_library;
 	FT_Face ft_face;
 	int ft_failed;
+	//主フォントに無い文字用のフォールバックフォント。fontconfigで探して
+	//読み込んだものを貯めて使い回す（韓国語・中国語・アラビア語など用）
+	struct fallback_font {
+		FT_Face face;
+		uint64_t size;
+	} ft_fallback_list[16];
+	int ft_fallback_count;
 #endif
 };
 

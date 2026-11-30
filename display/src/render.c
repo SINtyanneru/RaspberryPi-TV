@@ -357,6 +357,67 @@ int ensure_font(struct server *server) {
 	return 1;
 }
 
+//その文字を描くフェイスを選ぶ。主フォント(UDEV Gothic)に無い文字は、
+//fontconfigでその文字を持つフォントを探してフォールバックする
+//（韓国語・中国語簡体字/繁体字・アラビア語・ヘブライ語・拡張ラテン文字など）。
+//見つけたフェイスは貯めて使い回す。どのフォントにも無ければ主フォントを返す
+//（.notdefで描かれる）。
+static FT_Face pick_face(struct server *server, uint32_t cp, uint64_t size) {
+	FT_Face main_face = server->ft_face;
+	if (FT_Get_Char_Index(main_face, cp) != 0) {
+		return main_face;
+	}
+	for (int i = 0; i < server->ft_fallback_count; i++) {
+		FT_Face face = server->ft_fallback_list[i].face;
+		if (FT_Get_Char_Index(face, cp) != 0) {
+			if (server->ft_fallback_list[i].size != size) {
+				FT_Set_Pixel_Sizes(face, 0, (FT_UInt)size);
+				server->ft_fallback_list[i].size = size;
+			}
+			return face;
+		}
+	}
+#ifdef HAVE_FONTCONFIG
+	if (server->ft_fallback_count < 16) {
+		FT_Face face = NULL;
+		FcCharSet *charset = FcCharSetCreate();
+		FcCharSetAddChar(charset, cp);
+		FcPattern *pattern = FcPatternCreate();
+		FcPatternAddCharSet(pattern, FC_CHARSET, charset);
+		FcConfigSubstitute(NULL, pattern, FcMatchPattern);
+		FcDefaultSubstitute(pattern);
+		FcResult result;
+		FcPattern *matched = FcFontMatch(NULL, pattern, &result);
+		if (matched != NULL) {
+			FcChar8 *file = NULL;
+			int index = 0;
+			FcPatternGetInteger(matched, FC_INDEX, 0, &index);
+			if (FcPatternGetString(matched, FC_FILE, 0, &file) == FcResultMatch && file != NULL && FT_New_Face(server->ft_library, (const char *)file, index, &face) == 0) {
+				//FcFontMatchはその文字を持たないフォントを返すこともあるので、実際に持っているか確かめる
+				if (FT_Get_Char_Index(face, cp) == 0) {
+					FT_Done_Face(face);
+					face = NULL;
+				}
+			} else {
+				face = NULL;
+			}
+			FcPatternDestroy(matched);
+		}
+		FcPatternDestroy(pattern);
+		FcCharSetDestroy(charset);
+		if (face != NULL) {
+			int slot = server->ft_fallback_count++;
+			server->ft_fallback_list[slot].face = face;
+			server->ft_fallback_list[slot].size = size;
+			FT_Set_Pixel_Sizes(face, 0, (FT_UInt)size);
+			fprintf(stderr, "rtv-display: fallback font loaded for U+%04X\n", cp);
+			return face;
+		}
+	}
+#endif
+	return main_face;
+}
+
 //UTF-8を1文字読んでポインタを進める。不正な並びはU+FFFDにする。
 static uint32_t utf8_decode(const uint8_t **cursor) {
 	const uint8_t *p = *cursor;
@@ -409,10 +470,11 @@ static void draw_text_direct(struct server *server, struct display_object *objec
 	const uint8_t *cursor = (const uint8_t *)object->text;
 	while (*cursor != '\0') {
 		uint32_t cp = utf8_decode(&cursor);
-		if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
+		FT_Face char_face = pick_face(server, cp, size);
+		if (FT_Load_Char(char_face, cp, FT_LOAD_RENDER) != 0) {
 			continue;
 		}
-		FT_GlyphSlot glyph = face->glyph;
+		FT_GlyphSlot glyph = char_face->glyph;
 		FT_Bitmap *bitmap = &glyph->bitmap;
 		int64_t gx = pen_x + glyph->bitmap_left;
 		int64_t gy = baseline - glyph->bitmap_top;
@@ -448,10 +510,11 @@ static int build_text_cache(struct server *server, struct display_object *object
 	const uint8_t *cursor = (const uint8_t *)object->text;
 	while (*cursor != '\0') {
 		uint32_t cp = utf8_decode(&cursor);
-		if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
+		FT_Face char_face = pick_face(server, cp, size);
+		if (FT_Load_Char(char_face, cp, FT_LOAD_RENDER) != 0) {
 			continue;
 		}
-		FT_GlyphSlot glyph = face->glyph;
+		FT_GlyphSlot glyph = char_face->glyph;
 		int64_t gx = pen_x + glyph->bitmap_left;
 		int64_t gx2 = gx + (int64_t)glyph->bitmap.width;
 		if (found == 0 || gx < min_x) {
@@ -477,10 +540,11 @@ static int build_text_cache(struct server *server, struct display_object *object
 	pen_x = 0;
 	while (*cursor != '\0') {
 		uint32_t cp = utf8_decode(&cursor);
-		if (FT_Load_Char(face, cp, FT_LOAD_RENDER) != 0) {
+		FT_Face char_face = pick_face(server, cp, size);
+		if (FT_Load_Char(char_face, cp, FT_LOAD_RENDER) != 0) {
 			continue;
 		}
-		FT_GlyphSlot glyph = face->glyph;
+		FT_GlyphSlot glyph = char_face->glyph;
 		FT_Bitmap *bitmap = &glyph->bitmap;
 		int64_t gx = pen_x + glyph->bitmap_left - min_x;
 		int64_t gy = ascender - glyph->bitmap_top;
