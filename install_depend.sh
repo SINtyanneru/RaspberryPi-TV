@@ -21,6 +21,12 @@ sudo apt-get install -y \
 #libp8-platform-devとlibudev-devは、libcec.pcのRequiresを
 #pkg-configで解決するために必要（無くてもbuild.sh側で回避はできる）。
 
+#VAAPIドライバ（Intel GPUのハードウェアデコード用。partymodeが使う）
+#i965-va-driverはamd64専用パッケージなので、arm64（Pi）では入れない
+if [ "$(dpkg --print-architecture)" = "amd64" ]; then
+	sudo apt-get install -y i965-va-driver vainfo
+fi
+
 #ffmpegはpartymodeの再生・字幕抽出に必須（無いと起動しない）。
 #yt-dlpはpartymodeが初回起動時にpipで自動インストールするので、
 #ここではpython3-pipだけを用意する。
