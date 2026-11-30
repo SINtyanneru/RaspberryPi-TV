@@ -89,6 +89,7 @@ public class Core {
 			//ライブはダウンロードできないので、そのまま再生待ちへ回す
 			if (pi.get_live()) {
 				pi.set_downloaded(true);
+				HTTPServer.broadcast_playqueue();
 				send_log("再生キューに追加(ライブ): " + pi.get_title());
 				Player.add_wait_queue(pi.get_id());
 				continue;
@@ -99,6 +100,7 @@ public class Core {
 				Path cache_dir = pi.get_file_path().getParent();
 				if (Files.exists(cache_dir.resolve("video.mkv"))) {
 					pi.set_downloaded(true);
+					HTTPServer.broadcast_playqueue();
 					send_log("再生キューに追加(キャッシュ済み): " + pi.get_title());
 					Player.add_wait_queue(pi.get_id());
 					continue;
