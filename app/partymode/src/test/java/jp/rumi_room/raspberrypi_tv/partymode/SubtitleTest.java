@@ -81,4 +81,32 @@ public class SubtitleTest {
 	public void 空文字列は空リスト() {
 		assertEquals(0, Subtitle.parse_srt("").size());
 	}
+
+	@Test
+	public void 矢印のハイフンが長くても読める() {
+		String srt = "1\n00:00:00 ------> 00:00:10\nこれは字幕\n";
+		List<Subtitle.Cue> cue_list = Subtitle.parse_srt(srt);
+		assertEquals(1, cue_list.size());
+		assertEquals(0, cue_list.get(0).start_ms);
+		assertEquals(10000, cue_list.get(0).end_ms);
+		assertEquals("これは字幕", cue_list.get(0).text);
+	}
+
+	@Test
+	public void ミリ秒がなくても読める() {
+		String srt = "1\n00:01:02 --> 00:01:05\nX\n";
+		List<Subtitle.Cue> cue_list = Subtitle.parse_srt(srt);
+		assertEquals(1, cue_list.size());
+		assertEquals(62000, cue_list.get(0).start_ms);
+		assertEquals(65000, cue_list.get(0).end_ms);
+	}
+
+	@Test
+	public void ミリ秒がドット区切りでも読める() {
+		String srt = "1\n00:00:01.250 --> 00:00:02.5\nX\n";
+		List<Subtitle.Cue> cue_list = Subtitle.parse_srt(srt);
+		assertEquals(1, cue_list.size());
+		assertEquals(1250, cue_list.get(0).start_ms);
+		assertEquals(2500, cue_list.get(0).end_ms);
+	}
 }

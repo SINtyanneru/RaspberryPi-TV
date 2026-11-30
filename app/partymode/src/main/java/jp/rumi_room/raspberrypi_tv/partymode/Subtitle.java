@@ -11,6 +11,8 @@ import java.nio.*;
 import java.nio.channels.SocketChannel;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 //字幕を映像の上に重ねるフレームバッファ(地デジの字幕のように、白文字に黒い縁取りで下部中央に出す)
 public class Subtitle {
@@ -169,19 +171,22 @@ public class Subtitle {
 	}
 
 	//SRT形式の字幕を解析する
+	//タイムライン。矢印のハイフンの数やミリ秒の有無など、書き手による揺れを許容する
+	private static final Pattern TIMING_PATTERN = Pattern.compile("([0-9]+:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?) *-+> *([0-9]+:[0-9]{2}:[0-9]{2}(?:[.,][0-9]+)?).*");
+
 	public static List<Cue> parse_srt(String content) {
 		List<Cue> list = new ArrayList<>();
 		String[] line_list = content.replace("\r\n", "\n").split("\n");
 		int i = 0;
 		while (i < line_list.length) {
-			if (line_list[i].contains(" --> ") == false) {
+			Matcher matcher = TIMING_PATTERN.matcher(line_list[i].trim());
+			if (matcher.matches() == false) {
 				i++;
 				continue;
 			}
 			try {
-				String[] parts = line_list[i].split(" --> ");
-				long start_ms = parse_time(parts[0].trim());
-				long end_ms = parse_time(parts[1].trim().split(" ")[0]);
+				long start_ms = parse_time(matcher.group(1));
+				long end_ms = parse_time(matcher.group(2));
 				i++;
 				StringBuilder text = new StringBuilder();
 				while (i < line_list.length && line_list[i].length() > 0) {
@@ -199,14 +204,24 @@ public class Subtitle {
 		return list;
 	}
 
-	//HH:MM:SS,mmmをミリ秒にする
+	//HH:MM:SS,mmmをミリ秒にする(ミリ秒なし・ドット区切り・桁数の揺れも許容する)
 	private static long parse_time(String time) {
 		String[] hms = time.split(":");
 		long hour = Long.parseLong(hms[0]);
 		long minute = Long.parseLong(hms[1]);
-		String[] sec = hms[2].split(",");
+		String[] sec = hms[2].split("[.,]");
 		long second = Long.parseLong(sec[0]);
-		long ms = Long.parseLong(sec[1]);
+		long ms = 0;
+		if (sec.length > 1) {
+			String frac = sec[1];
+			if (frac.length() > 3) {
+				frac = frac.substring(0, 3);
+			}
+			while (frac.length() < 3) {
+				frac = frac + "0";
+			}
+			ms = Long.parseLong(frac);
+		}
 		return ((hour * 60 + minute) * 60 + second) * 1000 + ms;
 	}
 }
