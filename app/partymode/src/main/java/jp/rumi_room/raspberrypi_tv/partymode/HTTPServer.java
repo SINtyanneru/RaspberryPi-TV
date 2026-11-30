@@ -58,6 +58,9 @@ public class HTTPServer {
 			if (pi.get_type() == PlayItemType.NiconicoVideo) {
 				title = "[ニコニコ]" + title;
 			}
+			if (pi.get_type() == PlayItemType.BilibiliVideo) {
+				title = "[ビリビリ]" + title;
+			}
 			queue.put("CONTENTS_TITLE", title);
 			queue.put("CONTENTS_AUTHOR", pi.get_author());
 			queue.put("LIVE", pi.get_live());

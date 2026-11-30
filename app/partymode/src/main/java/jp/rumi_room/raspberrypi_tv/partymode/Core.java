@@ -84,7 +84,7 @@ public class Core {
 			Optional<PlayItem> download_item = get_playitem_from_id(download_id);
 			if (download_item.isEmpty()) continue;
 			PlayItem pi = download_item.get();
-			if (pi.get_type() != PlayItemType.YoutubeVideo && pi.get_type() != PlayItemType.NiconicoVideo) continue;
+			if (pi.get_type() != PlayItemType.YoutubeVideo && pi.get_type() != PlayItemType.NiconicoVideo && pi.get_type() != PlayItemType.BilibiliVideo) continue;
 
 			//ライブはダウンロードできないので、そのまま再生待ちへ回す
 			if (pi.get_live()) {
@@ -501,7 +501,7 @@ public class Core {
 			return false;
 		}
 
-		//対応サイトの判定(YouTube→ニコニコの順に試し、当たったサイトの種別と正規化済みURLを使う)
+		//対応サイトの判定(YouTube→ニコニコ→ビリビリの順に試し、当たったサイトの種別と正規化済みURLを使う)
 		PlayItemType type = null;
 		URI site_url = normalize_youtube_url(url);
 		if (site_url != null) {
@@ -510,6 +510,11 @@ public class Core {
 			site_url = normalize_niconico_url(url);
 			if (site_url != null) {
 				type = PlayItemType.NiconicoVideo;
+			} else {
+				site_url = normalize_bilibili_url(url);
+				if (site_url != null) {
+					type = PlayItemType.BilibiliVideo;
+				}
 			}
 		}
 
@@ -527,8 +532,10 @@ public class Core {
 			String url_video_id;
 			if (type == PlayItemType.YoutubeVideo) {
 				url_video_id = get_video_id(url);
-			} else {
+			} else if (type == PlayItemType.NiconicoVideo) {
 				url_video_id = get_niconico_video_id(url);
+			} else {
+				url_video_id = get_bilibili_video_id(url);
 			}
 			Path url_cache_dir = null;
 			if (url_video_id != null) {
@@ -690,6 +697,49 @@ public class Core {
 		//IDの形は sm/nm/so + 数字、または数字のみ
 		if (candidate.matches("(sm|nm|so)?[0-9]+")) {
 			return candidate;
+		}
+		return null;
+	}
+
+	//ビリビリ動画のURLなら、動画IDが取れるものは通常の/video/形式へそろえたURLを返す(ビリビリでなければnull、動画IDが取れなければ元のURLをそのまま返す)
+	static URI normalize_bilibili_url(URI url) {
+		String host = url.getHost();
+		if (host.equals("www.bilibili.com") || host.equals("bilibili.com") || host.equals("m.bilibili.com") || host.equals("b23.tv")) {
+			//b23.tvは短縮URLで動画IDが取れないので、そのまま返してyt-dlp側で解決させる
+			String normalized_id = get_bilibili_video_id(url);
+			if (normalized_id != null && normalized_id.isEmpty() == false) {
+				String normalized = "https://www.bilibili.com/video/" + normalized_id;
+				//分P指定(p=)は落とすと別のパートがダウンロードされてしまうので保持する
+				String query = url.getQuery();
+				if (query != null) {
+					for (String param : query.split("&")) {
+						String[] pair = param.split("=", 2);
+						if (pair.length == 2 && pair[0].equals("p")) {
+							normalized += "?p=" + pair[1];
+							break;
+						}
+					}
+				}
+				return URI.create(normalized);
+			}
+			return url;
+		}
+		return null;
+	}
+
+	static String get_bilibili_video_id(URI uri) {
+		// /video/<ID> 形式
+		String path = uri.getPath();
+		if (path == null) {
+			return null;
+		}
+		String[] part_list = path.split("/");
+		if (part_list.length >= 3 && part_list[1].equals("video")) {
+			String candidate = part_list[2];
+			//IDの形は BV + 英数字、または av + 数字
+			if (candidate.matches("BV[A-Za-z0-9]+") || candidate.matches("av[0-9]+")) {
+				return candidate;
+			}
 		}
 		return null;
 	}
