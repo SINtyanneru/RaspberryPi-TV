@@ -13,6 +13,17 @@
 				padding-left: 10px;
 			}
 
+			.WELCOME{
+				padding-left: 10px;
+				padding-bottom: 8px;
+			}
+
+			.WELCOME IMG{
+				width: 24px;
+				height: 24px;
+				vertical-align: middle;
+			}
+
 			.MAIN{
 				display: flex;
 				flex-direction: column;
@@ -230,6 +241,7 @@
 	</HEAD>
 	<BODY>
 		<H1 CLASS="TITLE">Watch Together</H1>
+		<DIV CLASS="WELCOME">ようこそ <IMG ID="SELF_ICON" SRC="/api/self/identicon" ALT=""> <SPAN ID="SELF_IP"></SPAN></DIV>
 		<DIV CLASS="MAIN">
 			<DIV CLASS="PLATE">
 				<DIV>
@@ -525,6 +537,7 @@
 		});
 
 		load_audio_delay();
+		load_self();
 
 		const source = new EventSource("/api/sse");
 
@@ -565,6 +578,13 @@
 			await fetch("/api/" + name, {
 				method: "POST"
 			});
+		}
+
+		//自分のIPアドレスを読み込んで挨拶に出す(identiconはIMGのSRCで直接読む)
+		async function load_self() {
+			const res = await fetch("/api/self");
+			const json = await res.json();
+			document.getElementById("SELF_IP").textContent = json.IP;
 		}
 
 		let audio_delay_ms = 0;
