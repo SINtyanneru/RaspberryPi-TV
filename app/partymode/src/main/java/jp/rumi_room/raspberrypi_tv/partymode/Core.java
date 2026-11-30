@@ -129,9 +129,10 @@ public class Core {
 				clear_indicate();
 
 				if (ok == false) {
-					send_log("ダウンロード失敗(yt-dlpがエラー終了): " + pi.get_title());
+					//失敗したアイテムはキューに残さず削除する(エラー表示のまま残しても再生できないため)
+					send_log("ダウンロード失敗(yt-dlpがエラー終了)のためキューから削除: " + pi.get_title());
 					show_indicate_error("ダウンロード失敗: " + pi.get_title());
-					pi.set_error(true);
+					delete_playitem(pi.get_id());
 					HTTPServer.broadcast_playqueue();
 					continue;
 				}
@@ -148,7 +149,7 @@ public class Core {
 				download_current_id = null;
 				send_log(Main.stack_trace_string(ex));
 				show_indicate_error("エラー: " + pi.get_title());
-				pi.set_error(true);
+				delete_playitem(pi.get_id());
 				HTTPServer.broadcast_playqueue();
 				continue;
 			}
