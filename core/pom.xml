@@ -4,7 +4,7 @@
 	<groupId>jp.rumi_room</groupId>
 	<artifactId>raspberrypi_tv</artifactId>
 	<packaging>jar</packaging>
-	<version>1.2.0</version>
+	<version>1.2.1</version>
 	<name>raspberrypi_tv</name>
 	<url>http://maven.apache.org</url>
 

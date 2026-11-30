@@ -27,27 +27,36 @@ sudo apt-get install -y \
 #音量はコアがCECでテレビ側を操作する。
 
 #UDEV Gothic（テキスト描画用フォント。aptには無いのでGitHubから入れる）
+#通常版は全角スペースが可視化されるので、可視化されない版(HS)を使う
 #実機用にrootで実行した場合は/var/raspberrypi-tv配下へ、開発用に一般ユーザーで実行した場合はホームへ入れる
 if [ "$(id -u)" = "0" ]; then
 	FONT_DIR="/var/raspberrypi-tv/.local/share/fonts"
 else
 	FONT_DIR="$HOME/.local/share/fonts"
 fi
-if [ ! -f "$FONT_DIR/UDEVGothic-Regular.ttf" ]; then
+#入っているフォントがHS版かどうかはファイルの有無ではなくファミリー名で判定する
+#（通常版が入っている実機でも、更新時にHS版へ入れ替わるように）
+FONT_HS=""
+if [ -f "$FONT_DIR/UDEVGothic-Regular.ttf" ] && fc-scan --format '%{family}' "$FONT_DIR/UDEVGothic-Regular.ttf" 2>/dev/null | grep -q "UDEV Gothic HS"; then
+	FONT_HS="1"
+fi
+if [ -z "$FONT_HS" ]; then
 	TMP_DIR=$(mktemp -d)
-	curl -L -o "$TMP_DIR/udev.zip" https://github.com/yuru7/udev-gothic/releases/download/v2.2.0/UDEVGothic_v2.2.0.zip
+	curl -L -o "$TMP_DIR/udev.zip" https://github.com/yuru7/udev-gothic/releases/download/v2.2.0/UDEVGothic_HS_v2.2.0.zip
 	unzip -o -j "$TMP_DIR/udev.zip" \
-		"UDEVGothic_v2.2.0/UDEVGothic-Regular.ttf" \
-		"UDEVGothic_v2.2.0/UDEVGothic-Bold.ttf" \
+		"UDEVGothic_HS_v2.2.0/UDEVGothicHS-Regular.ttf" \
+		"UDEVGothic_HS_v2.2.0/UDEVGothicHS-Bold.ttf" \
 		-d "$TMP_DIR"
 	mkdir -p "$FONT_DIR"
-	cp "$TMP_DIR/UDEVGothic-Regular.ttf" "$TMP_DIR/UDEVGothic-Bold.ttf" "$FONT_DIR/"
+	#display側はUDEVGothic-Regular.ttfという名前で探すので、HS版もその名前で入れる
+	cp "$TMP_DIR/UDEVGothicHS-Regular.ttf" "$FONT_DIR/UDEVGothic-Regular.ttf"
+	cp "$TMP_DIR/UDEVGothicHS-Bold.ttf" "$FONT_DIR/UDEVGothic-Bold.ttf"
 	fc-cache -f "$FONT_DIR"
 	rm -rf "$TMP_DIR"
-	echo "installed: UDEV Gothic"
+	echo "installed: UDEV Gothic HS"
 fi
 #display(rtv-display)はfontconfig経由でも探すので、rootのときはfontconfigから見える場所へも置く
-if [ "$(id -u)" = "0" ] && [ -f "$FONT_DIR/UDEVGothic-Regular.ttf" ] && [ ! -f /usr/local/share/fonts/UDEVGothic-Regular.ttf ]; then
+if [ "$(id -u)" = "0" ] && [ -f "$FONT_DIR/UDEVGothic-Regular.ttf" ] && ! cmp -s "$FONT_DIR/UDEVGothic-Regular.ttf" /usr/local/share/fonts/UDEVGothic-Regular.ttf 2>/dev/null; then
 	mkdir -p /usr/local/share/fonts
 	cp "$FONT_DIR/UDEVGothic-Regular.ttf" "$FONT_DIR/UDEVGothic-Bold.ttf" /usr/local/share/fonts/
 	fc-cache -f /usr/local/share/fonts
