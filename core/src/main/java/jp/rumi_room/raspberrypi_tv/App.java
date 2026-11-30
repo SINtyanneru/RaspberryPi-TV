@@ -30,6 +30,7 @@ public class App {
 	private static OutputStream app_out;
 
 	private static List<DisplayFramebuffer> fb_list = new ArrayList<>();
+	private static List<DisplayText> text_list = new ArrayList<>();
 
 	public static void init() throws IOException, InterruptedException {
 		File dir = new File(APP_DIR);
@@ -140,7 +141,23 @@ public class App {
 								break;
 							}
 
-							case "LOG": {
+							case "NEW_TEXT": {
+							//アプリからテキストオブジェクトを作る（フォント描画はdisplay側）
+							long x = ((Number)message.get("X")).longValue();
+							long y = ((Number)message.get("Y")).longValue();
+							long size = ((Number)message.get("SIZE")).longValue();
+							String text = (String)message.get("TEXT");
+							int r = ((Number)message.get("R")).intValue();
+							int g = ((Number)message.get("G")).intValue();
+							int b = ((Number)message.get("B")).intValue();
+							int a = ((Number)message.get("A")).intValue();
+
+							DisplayText text_object = Main.display.create_object(new DisplayText(x, y, size, text, r, g, b, a));
+							text_list.add(text_object);
+							break;
+						}
+
+						case "LOG": {
 								Main.logger.print(SeverityLevel.Informational, ((String)message.get("TEXT")));
 								break;
 							}
@@ -163,6 +180,14 @@ public class App {
 						}
 					}
 					fb_list.clear();
+					for (DisplayText text : text_list) {
+						try {
+							text.delete();
+						} catch (IOException e) {
+							Main.logger.print_exception(e);
+						}
+					}
+					text_list.clear();
 
 					//WebUIのWEBPAGEは無(ポート0)を指すようにする
 					HTTPServer.set_webpage_port(0);
