@@ -4,7 +4,7 @@
 	<groupId>jp.rumi_room.raspberrypi_tv</groupId>
 	<artifactId>partymode</artifactId>
 	<packaging>jar</packaging>
-	<version>1.9.1</version>
+	<version>1.10.0</version>
 	<name>partymode</name>
 	<url>http://maven.apache.org</url>
 
