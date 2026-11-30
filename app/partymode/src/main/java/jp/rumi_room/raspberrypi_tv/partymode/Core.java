@@ -84,7 +84,7 @@ public class Core {
 			Optional<PlayItem> download_item = get_playitem_from_id(download_id);
 			if (download_item.isEmpty()) continue;
 			PlayItem pi = download_item.get();
-			if (pi.get_type() != PlayItemType.YoutubeVideo) continue;
+			if (pi.get_type() != PlayItemType.YoutubeVideo && pi.get_type() != PlayItemType.NiconicoVideo) continue;
 
 			//ライブはダウンロードできないので、そのまま再生待ちへ回す
 			if (pi.get_live()) {
@@ -501,10 +501,20 @@ public class Core {
 			return false;
 		}
 
-		//Youtube
-		URI youtube_url = normalize_youtube_url(url);
-		if (youtube_url != null) {
-			url = youtube_url;
+		//対応サイトの判定(YouTube→ニコニコの順に試し、当たったサイトの種別と正規化済みURLを使う)
+		PlayItemType type = null;
+		URI site_url = normalize_youtube_url(url);
+		if (site_url != null) {
+			type = PlayItemType.YoutubeVideo;
+		} else {
+			site_url = normalize_niconico_url(url);
+			if (site_url != null) {
+				type = PlayItemType.NiconicoVideo;
+			}
+		}
+
+		if (type != null) {
+			url = site_url;
 
 			String video_id;
 			String title;
@@ -514,7 +524,12 @@ public class Core {
 			boolean live;
 
 			//動画の概要はキャッシュ(info.json)があればそれを使う。無ければ取得してキャッシュへ書く
-			String url_video_id = get_video_id(url);
+			String url_video_id;
+			if (type == PlayItemType.YoutubeVideo) {
+				url_video_id = get_video_id(url);
+			} else {
+				url_video_id = get_niconico_video_id(url);
+			}
 			Path url_cache_dir = null;
 			if (url_video_id != null) {
 				url_cache_dir = Main.cache_dir.resolve(url_video_id.replaceAll("[^A-Za-z0-9_-]", "_"));
@@ -578,7 +593,7 @@ public class Core {
 				adder,
 				url,
 				cache_dir.resolve("video.mkv"),
-				PlayItemType.YoutubeVideo,
+				type,
 
 				title,
 				author,
@@ -639,6 +654,42 @@ public class Core {
 			if (pair.length == 2 && pair[0].equals("v")) {
 				return pair[1];
 			}
+		}
+		return null;
+	}
+
+	//ニコニコ動画のURLなら、動画IDが取れるものは通常のwatch形式へそろえたURLを返す(ニコニコでなければnull、動画IDが取れなければ元のURLをそのまま返す)
+	static URI normalize_niconico_url(URI url) {
+		String host = url.getHost();
+		if (host.equals("www.nicovideo.jp") || host.equals("nicovideo.jp") || host.equals("sp.nicovideo.jp") || host.equals("nico.ms")) {
+			String normalized_id = get_niconico_video_id(url);
+			if (normalized_id != null && normalized_id.isEmpty() == false) {
+				return URI.create("https://www.nicovideo.jp/watch/" + normalized_id);
+			}
+			return url;
+		}
+		return null;
+	}
+
+	static String get_niconico_video_id(URI uri) {
+		// /watch/<ID> 形式(nico.msは /<ID> 形式)
+		String path = uri.getPath();
+		if (path == null) {
+			return null;
+		}
+		String[] part_list = path.split("/");
+		String candidate = null;
+		if (part_list.length >= 3 && part_list[1].equals("watch")) {
+			candidate = part_list[2];
+		} else if (uri.getHost().equals("nico.ms") && part_list.length >= 2) {
+			candidate = part_list[1];
+		}
+		if (candidate == null) {
+			return null;
+		}
+		//IDの形は sm/nm/so + 数字、または数字のみ
+		if (candidate.matches("(sm|nm|so)?[0-9]+")) {
+			return candidate;
 		}
 		return null;
 	}

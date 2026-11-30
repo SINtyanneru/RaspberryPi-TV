@@ -55,6 +55,9 @@ public class HTTPServer {
 			if (pi.get_type() == PlayItemType.YoutubeVideo) {
 				title = "[Youtube]" + title;
 			}
+			if (pi.get_type() == PlayItemType.NiconicoVideo) {
+				title = "[ニコニコ]" + title;
+			}
 			queue.put("CONTENTS_TITLE", title);
 			queue.put("CONTENTS_AUTHOR", pi.get_author());
 			queue.put("LIVE", pi.get_live());
