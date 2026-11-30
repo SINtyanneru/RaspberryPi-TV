@@ -402,3 +402,112 @@ impl Display {
 		Ok(status[0])
 	}
 }
+
+
+//DisplayObjectのbuild_args(プロトコルの引数バイト列)の特性テスト。
+//旧Java版のDisplayObjectTestから移植した
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	fn hex(data: &[u8]) -> String {
+		data.iter().map(|b| format!("{:02x}", b)).collect()
+	}
+
+	fn kind_of(object: &DisplayObject) -> ObjectKind {
+		object.state.lock().unwrap().kind.clone()
+	}
+
+	fn args_of(object: &DisplayObject) -> Vec<Vec<u8>> {
+		kind_of(object).build_args()
+	}
+
+	#[test]
+	fn type_code() {
+		assert_eq!(0x01, kind_of(&DisplayObject::rect(0, 0, 0, 0, 0, 0, 0, 0)).type_code());
+		assert_eq!(0x02, kind_of(&DisplayObject::triangle(0, 0, 0, 0, 0, 0, 0, 0, 0, 0)).type_code());
+		assert_eq!(0x03, kind_of(&DisplayObject::line(0, 0, 0, 0, 0, 0, 0, 0)).type_code());
+		assert_eq!(0x04, kind_of(&DisplayObject::circle(0, 0, 0, 0, 0, 0, 0)).type_code());
+		assert_eq!(0x05, kind_of(&DisplayObject::text(0, 0, 0, "", 0, 0, 0, 0)).type_code());
+		assert_eq!(0x06, kind_of(&DisplayObject::framebuffer(0, 0, 0, 0, 0, 0)).type_code());
+	}
+
+	#[test]
+	fn initial_state_id_z_zero() {
+		let object = DisplayObject::rect(0, 0, 0, 0, 0, 0, 0, 0);
+		assert_eq!(0, object.get_id());
+		assert_eq!(0, object.get_z());
+	}
+
+	#[test]
+	fn rect_args() {
+		let arg_list = args_of(&DisplayObject::rect(1, 2, 3, 4, 0x10, 0x20, 0x30, 0x40));
+		assert_eq!(2, arg_list.len());
+		assert_eq!("0000000000000001000000000000000200000000000000030000000000000004", hex(&arg_list[0]));
+		assert_eq!("10203040", hex(&arg_list[1]));
+	}
+
+	#[test]
+	fn rect_negative_signed() {
+		let arg_list = args_of(&DisplayObject::rect(-1, -2, 3, 4, 0, 0, 0, 255));
+		assert_eq!("fffffffffffffffffffffffffffffffe00000000000000030000000000000004", hex(&arg_list[0]));
+		assert_eq!("000000ff", hex(&arg_list[1]));
+	}
+
+	#[test]
+	fn triangle_args() {
+		let arg_list = args_of(&DisplayObject::triangle(1, 2, 3, 4, 5, 6, 255, 128, 0, 64));
+		assert_eq!(2, arg_list.len());
+		assert_eq!(48, arg_list[0].len());
+		assert_eq!("000000000000000100000000000000020000000000000003000000000000000400000000000000050000000000000006", hex(&arg_list[0]));
+		assert_eq!("ff800040", hex(&arg_list[1]));
+	}
+
+	#[test]
+	fn line_args() {
+		let arg_list = args_of(&DisplayObject::line(10, 20, 30, 40, 1, 2, 3, 4));
+		assert_eq!(2, arg_list.len());
+		assert_eq!("000000000000000a0000000000000014000000000000001e0000000000000028", hex(&arg_list[0]));
+		assert_eq!("01020304", hex(&arg_list[1]));
+	}
+
+	#[test]
+	fn circle_args() {
+		let arg_list = args_of(&DisplayObject::circle(100, 200, 50, 9, 8, 7, 6));
+		assert_eq!(2, arg_list.len());
+		assert_eq!("000000000000006400000000000000c80000000000000032", hex(&arg_list[0]));
+		assert_eq!("09080706", hex(&arg_list[1]));
+	}
+
+	#[test]
+	fn text_args() {
+		let arg_list = args_of(&DisplayObject::text(1, 2, 48, "ABあ", 1, 2, 3, 4));
+		assert_eq!(3, arg_list.len());
+		assert_eq!("000000000000000100000000000000020000000000000030", hex(&arg_list[0]));
+		assert_eq!("01020304", hex(&arg_list[1]));
+		assert_eq!("ABあ", String::from_utf8(arg_list[2].clone()).unwrap());
+	}
+
+	#[test]
+	#[should_panic]
+	fn text_over_255_bytes() {
+		let long_text = "a".repeat(256);
+		let _ = args_of(&DisplayObject::text(0, 0, 48, &long_text, 0, 0, 0, 0));
+	}
+
+	#[test]
+	fn framebuffer_args() {
+		let arg_list = args_of(&DisplayObject::framebuffer(0, 0, 1920, 1080, 1280, 720));
+		assert_eq!(3, arg_list.len());
+		assert_eq!("0000000000000000000000000000000000000000000007800000000000000438", hex(&arg_list[0]));
+		assert_eq!("000000000000050000000000000002d0", hex(&arg_list[1]));
+		assert_eq!("00", hex(&arg_list[2]));
+	}
+
+	#[test]
+	fn framebuffer_alpha_flag() {
+		let fb = DisplayObject::framebuffer(0, 0, 100, 100, 100, 100);
+		fb.set_alpha(true);
+		assert_eq!("01", hex(&args_of(&fb)[2]));
+	}
+}
