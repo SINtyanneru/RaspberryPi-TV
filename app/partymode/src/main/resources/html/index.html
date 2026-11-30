@@ -156,6 +156,21 @@
 				white-space: nowrap;
 			}
 
+			/*同期のテキストは行ごとに長さが違うと、flexのゲージ幅まで変わって中心が揃わないので固定幅にする*/
+			.SYNC_TEXT{
+				width: 190px;
+				flex-shrink: 0;
+			}
+
+			/*ネットワークの凡例(グラフの線と同じ色)*/
+			.NET_RX{
+				color: #4caf50;
+			}
+
+			.NET_TX{
+				color: #2196f3;
+			}
+
 			.PERF_ROW{
 				margin: 8px 0;
 			}
@@ -493,17 +508,17 @@
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">Core</DIV>
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_CORE"></DIV></DIV>
-							<DIV CLASS="GAUGE_TEXT" ID="SYNC_CORE">-</DIV>
+							<DIV CLASS="GAUGE_TEXT SYNC_TEXT" ID="SYNC_CORE">-</DIV>
 						</DIV>
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">partymode</DIV>
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_PARTYMODE"></DIV></DIV>
-							<DIV CLASS="GAUGE_TEXT" ID="SYNC_PARTYMODE">-</DIV>
+							<DIV CLASS="GAUGE_TEXT SYNC_TEXT" ID="SYNC_PARTYMODE">-</DIV>
 						</DIV>
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">display</DIV>
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_DISPLAY"></DIV></DIV>
-							<DIV CLASS="GAUGE_TEXT" ID="SYNC_DISPLAY">-</DIV>
+							<DIV CLASS="GAUGE_TEXT SYNC_TEXT" ID="SYNC_DISPLAY">-</DIV>
 						</DIV>
 					</FIELDSET>
 					<FIELDSET>
@@ -522,7 +537,7 @@
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="DISK_BAR"></DIV></DIV>
 						</DIV>
 						<DIV CLASS="PERF_ROW">
-							<DIV CLASS="PERF_LABEL"><SPAN>ネットワーク</SPAN><SPAN ID="NET_TEXT">-</SPAN></DIV>
+							<DIV CLASS="PERF_LABEL"><SPAN>ネットワーク</SPAN><SPAN><SPAN CLASS="NET_RX">↓RX <SPAN ID="NET_RX_TEXT">-</SPAN></SPAN> <SPAN CLASS="NET_TX">↑TX <SPAN ID="NET_TX_TEXT">-</SPAN></SPAN></SPAN></DIV>
 							<CANVAS ID="NET_GRAPH" WIDTH="300" HEIGHT="36"></CANVAS>
 						</DIV>
 					</FIELDSET>
@@ -870,7 +885,8 @@
 					{ data: net_rx_history, color: "#4caf50" },
 					{ data: net_tx_history, color: "#2196f3" }
 				], 0);
-				document.getElementById("NET_TEXT").textContent = "↓" + format_rate(data.network.rx_per_sec) + " ↑" + format_rate(data.network.tx_per_sec);
+				document.getElementById("NET_RX_TEXT").textContent = format_rate(data.network.rx_per_sec);
+				document.getElementById("NET_TX_TEXT").textContent = format_rate(data.network.tx_per_sec);
 			}
 			if (data.fps != null) {
 				document.getElementById("FPS_VALUE").textContent = data.fps.toFixed(1);
