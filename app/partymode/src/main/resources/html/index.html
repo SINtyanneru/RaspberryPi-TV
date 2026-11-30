@@ -72,6 +72,7 @@
 				background: rgba(128, 128, 128, 0.25);
 				border-radius: 6px;
 				overflow: hidden;
+				position: relative;
 			}
 
 			.GAUGE_BAR{
@@ -79,6 +80,33 @@
 				width: 0%;
 				background: #4caf50;
 				transition: width 0.3s;
+			}
+
+			/*同期ゲージの基準線(真ん中=partymodeの時刻)*/
+			.GAUGE_CENTER{
+				position: absolute;
+				left: 50%;
+				top: 0;
+				bottom: 0;
+				width: 2px;
+				margin-left: -1px;
+				background: #888888;
+				z-index: 2;
+			}
+
+			/*同期ゲージのバー(基準線から左右へ伸びる)*/
+			.GAUGE_BAR.CENTERED{
+				position: absolute;
+				top: 0;
+				transition: width 0.3s, left 0.3s;
+			}
+
+			.GAUGE_BAR.AHEAD{
+				background: #4caf50;
+			}
+
+			.GAUGE_BAR.BEHIND{
+				background: #f44336;
 			}
 
 			.GAUGE_BAR.WARN{
@@ -390,17 +418,17 @@
 						<LEGEND>同期</LEGEND>
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">Core</DIV>
-							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="GAUGE_CORE"></DIV></DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_CORE"></DIV></DIV>
 							<DIV CLASS="GAUGE_TEXT" ID="SYNC_CORE">-</DIV>
 						</DIV>
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">partymode</DIV>
-							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="GAUGE_PARTYMODE"></DIV></DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_PARTYMODE"></DIV></DIV>
 							<DIV CLASS="GAUGE_TEXT" ID="SYNC_PARTYMODE">-</DIV>
 						</DIV>
 						<DIV CLASS="GAUGE_ROW">
 							<DIV CLASS="GAUGE_LABEL">display</DIV>
-							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="GAUGE_DISPLAY"></DIV></DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_DISPLAY"></DIV></DIV>
 							<DIV CLASS="GAUGE_TEXT" ID="SYNC_DISPLAY">-</DIV>
 						</DIV>
 					</FIELDSET>
@@ -727,14 +755,14 @@
 		source.addEventListener("metrics", function(event) {
 			const data = JSON.parse(event.data);
 			if (data.sync) {
-				set_sync_gauge("CORE", data.sync.core);
-				set_sync_gauge("PARTYMODE", data.sync.partymode);
-				set_sync_gauge("DISPLAY", data.sync.display);
-				let display_text = format_sync(data.sync.display);
+				//基準はpartymodeの時刻(ズレ0)。coreとdisplayの進み・遅れを出す
+				const base_ns = data.sync.partymode ? data.sync.partymode.time_ns : null;
+				set_sync_gauge("CORE", data.sync.core, base_ns);
+				set_sync_gauge("PARTYMODE", data.sync.partymode, base_ns);
+				set_sync_gauge("DISPLAY", data.sync.display, base_ns);
 				if (data.sync.display && data.sync.display.frame_age_ms != null) {
-					display_text += " フレーム" + data.sync.display.frame_age_ms + "ms前";
+					document.getElementById("SYNC_DISPLAY").textContent += " フレーム" + data.sync.display.frame_age_ms + "ms前";
 				}
-				document.getElementById("SYNC_DISPLAY").textContent = display_text;
 			}
 			if (data.cpu_total != null) {
 				cpu_history.push(data.cpu_total);
@@ -778,10 +806,34 @@
 		let net_rx_history = [];
 		let net_tx_history = [];
 
-		//同期ゲージ1本を更新する(バーは「何ms前の時刻か」を500msフルスケールで表す)
-		function set_sync_gauge(name, entry) {
-			document.getElementById("SYNC_" + name).textContent = format_sync(entry);
-			set_bar("GAUGE_" + name, entry ? entry.age_ms / 5 : 100);
+		//同期ゲージのフルスケール(±このmsで端まで振れる)
+		const SYNC_SCALE_MS = 250;
+
+		//同期ゲージ1本を更新する。真ん中が基準(partymodeの時刻)。
+		//基準より進んでいたら右へ緑、遅れていたら左へ赤にバーが伸びる
+		function set_sync_gauge(name, entry, base_ns) {
+			const bar = document.getElementById("GAUGE_" + name);
+			let text = format_sync(entry);
+			if (!entry || base_ns == null) {
+				bar.style.left = "50%";
+				bar.style.width = "0%";
+				document.getElementById("SYNC_" + name).textContent = text;
+				return;
+			}
+			const offset_ms = Math.round((entry.time_ns - base_ns) / 1000000);
+			if (name != "PARTYMODE") {
+				text += " (" + (offset_ms >= 0 ? "+" : "") + offset_ms + "ms)";
+			}
+			document.getElementById("SYNC_" + name).textContent = text;
+			const ratio = Math.min(1, Math.abs(offset_ms) / SYNC_SCALE_MS) * 50;
+			bar.className = "GAUGE_BAR CENTERED " + (offset_ms >= 0 ? "AHEAD" : "BEHIND");
+			if (offset_ms >= 0) {
+				bar.style.left = "50%";
+				bar.style.width = ratio + "%";
+			} else {
+				bar.style.left = (50 - ratio) + "%";
+				bar.style.width = ratio + "%";
+			}
 		}
 
 		//バーの幅(%)と色(緑→橙→赤)を設定する(色の境界は用途ごとに変えられる)
