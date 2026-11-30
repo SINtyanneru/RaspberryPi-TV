@@ -485,8 +485,8 @@ impl Core {
 
 	//QRコードのフレームをフレームバッファーへ流し込む
 	fn write_qr_frame(&self) -> io::Result<()> {
-		let frame = crate::qr::build_frame(&self.menu_url, 300).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
-		let socket_path = self.menu_url_qr.as_ref().and_then(|qr| qr.get_socket_path()).ok_or_else(|| io::Error::new(io::ErrorKind::Other, "no qr fb"))?;
+		let frame = crate::qr::build_frame(&self.menu_url, 300).map_err(io::Error::other)?;
+		let socket_path = self.menu_url_qr.as_ref().and_then(|qr| qr.get_socket_path()).ok_or_else(|| io::Error::other("no qr fb"))?;
 		let mut channel: Option<UnixStream> = None;
 		for _ in 0..50 {
 			if let Ok(stream) = UnixStream::connect(&socket_path) {
@@ -495,7 +495,7 @@ impl Core {
 			}
 			std::thread::sleep(Duration::from_millis(100));
 		}
-		let mut channel = channel.ok_or_else(|| io::Error::new(io::ErrorKind::Other, "QR用フレームバッファーに接続できません"))?;
+		let mut channel = channel.ok_or_else(|| io::Error::other("QR用フレームバッファーに接続できません"))?;
 		channel.write_all(&frame)?;
 		Ok(())
 	}

@@ -68,7 +68,7 @@ impl Sha1 {
 			w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
 		}
 		let (mut a, mut b, mut c, mut d, mut e) = (self.state[0], self.state[1], self.state[2], self.state[3], self.state[4]);
-		for i in 0..80 {
+		for (i, w_item) in w.iter().enumerate() {
 			let (f, k) = match i {
 				0..=19 => ((b & c) | ((!b) & d), 0x5A827999u32),
 				20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
@@ -80,7 +80,7 @@ impl Sha1 {
 				.wrapping_add(f)
 				.wrapping_add(e)
 				.wrapping_add(k)
-				.wrapping_add(w[i]);
+				.wrapping_add(*w_item);
 			e = d;
 			d = c;
 			c = b.rotate_left(30);

@@ -5,6 +5,10 @@
 //イベント: 先頭バイトが0x80台ならイベントフレーム。受信スレッドが読み分け、
 //rx_hookで登録した処理を呼ぶ。
 
+//プロトコルの定数表・Java版と揃えたAPI一式を含むため、未使用の定義があっても残す
+#![allow(dead_code)]
+
+
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicI32, Ordering};
@@ -47,7 +51,7 @@ pub const KEY_BLUE: u8 = 0x71;
 pub const KEY_RED: u8 = 0x72;
 
 fn error(message: String) -> io::Error {
-	io::Error::new(io::ErrorKind::Other, message)
+	io::Error::other(message)
 }
 
 type Hook = Arc<dyn Fn(i32, i32, i32) + Send + Sync>;

@@ -3,6 +3,10 @@
 //要求: [u8 コマンド][u8 引数の数]([u8 引数サイズ][引数データ])の繰り返し
 //応答: [u8 ステータス]（0x20ならOK）
 
+//プロトコルの定数表・Java版と揃えたAPI一式を含むため、未使用の定義があっても残す
+#![allow(dead_code)]
+
+
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -16,7 +20,7 @@ const COMMAND_GET_SIZE: u8 = 0x05;
 const STATUS_OK: u8 = 0x20;
 
 fn error(message: String) -> io::Error {
-	io::Error::new(io::ErrorKind::Other, message)
+	io::Error::other(message)
 }
 
 //オブジェクトの種類ごとの内容

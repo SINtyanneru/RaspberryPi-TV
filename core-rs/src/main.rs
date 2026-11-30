@@ -1,6 +1,12 @@
 //RaspberryPi TV コア(Rust版)。旧Java版(core/)と同じ役割・同じプロトコルで、
 //display(rtv-display)・hdmi-cec(rtv-cec)・子アプリを束ねる。
 
+//真偽値の否定は!を使わず==falseと書く流儀(るみのコードスタイル)なので、
+//clippyのbool_comparisonは無効化する。引数の多いコンストラクタは
+//Java版のDisplayObjectと形を揃えるための意図的なもの
+#![allow(clippy::bool_comparison)]
+#![allow(clippy::too_many_arguments)]
+
 mod app;
 mod core;
 mod display;
@@ -69,14 +75,14 @@ fn start(dev: bool, base_dir: PathBuf) {
 	print!("{}[46m", ANSI);
 	print!("{}[37m", ANSI);
 	print!("{}[2K", ANSI);
-	print!(" RaspberryPi TV\n");
+	println!(" RaspberryPi TV");
 	print!("{}[2K", ANSI);
 	print!("    Se rumi-room.jp");
 	let _ = std::io::stdout().flush();
 
 	self_check();
 
-	print!("\n");
+	println!();
 	println!("    ____                   __                         ____  _    _______    __");
 	println!("   / __ \\____ __________  / /_  ___  ____________  __/ __ \\(_)  /_  __/ |  / /");
 	println!("  / /_/ / __ `/ ___/ __ \\/ __ \\/ _ \\/ ___/ ___/ / / / /_/ / /    / /  | | / / ");
@@ -107,7 +113,7 @@ fn start(dev: bool, base_dir: PathBuf) {
 	//HDMI-CEC
 	let cec = HdmiCec::new(&[HDMI_CEC_PATH]);
 	match cec.init().and_then(|_| {
-		cec.set_osd_name("RaspberryPi TV").map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+		cec.set_osd_name("RaspberryPi TV").map_err(std::io::Error::other)?;
 		cec.start()
 	}) {
 		Ok(()) => logger::print(Severity::Ok, "Initialized HDMI-CEC"),
@@ -148,7 +154,7 @@ fn start(dev: bool, base_dir: PathBuf) {
 fn self_check() {
 	print!("{}[0m", ANSI);
 	print!("{}[5;0H", ANSI);
-	print!("SELF CHECK IN PROGRESS\n");
+	println!("SELF CHECK IN PROGRESS");
 	let _ = std::io::stdout().flush();
 
 	//HDMI-CEC
