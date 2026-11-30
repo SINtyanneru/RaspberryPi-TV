@@ -220,6 +220,26 @@ public class HTTPServer {
 			}
 		});
 
+		//ページを開いた人自身の情報(挨拶表示用)
+		app.get("/api/self", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				ctx.contentType("application/json");
+				ctx.result("{\"IP\": \"" + ctx.ip() + "\"}");
+			}
+		});
+
+		app.get("/api/self/identicon", new Handler() {
+			@Override
+			public void handle(Context ctx) throws Exception {
+				BufferedImage image = Identicon.generate_icon(InetAddress.getByName(ctx.ip()));
+				ByteArrayOutputStream baos = new ByteArrayOutputStream();
+				ImageIO.write(image, "png", baos);
+				ctx.contentType("image/png");
+				ctx.result(baos.toByteArray());
+			}
+		});
+
 		app.post("/api/queue/clear", new Handler() {
 			@Override
 			public void handle(Context ctx) throws Exception {
