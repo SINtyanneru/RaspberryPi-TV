@@ -218,6 +218,14 @@ public class YtDlp {
 			url.toString()
 		);
 
+		//ビリビリのCDNはRange無しの丸ごとGETを弾く(HTTP 567やブロック用HTMLが返る)ため、
+		//チャンク分割を有効にして常にRangeリクエストで取るようにする
+		String host = url.getHost();
+		if (host != null && (host.equals("bilibili.com") || host.endsWith(".bilibili.com") || host.equals("b23.tv"))) {
+			command_list.add("--http-chunk-size");
+			command_list.add("10M");
+		}
+
 		//進捗はステップごとに報告する(ステップ1=ダウンロード、ステップ2=変換。前半0〜50が計測、後半50〜100が適用)
 		int[] last_progress = new int[]{-1, -1};
 		boolean success;

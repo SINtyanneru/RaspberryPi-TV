@@ -30,6 +30,7 @@ public class App {
 	private static OutputStream app_out;
 
 	private static List<DisplayFramebuffer> fb_list = new ArrayList<>();
+	private static Map<Long, DisplayText> text_map = new LinkedHashMap<>();
 
 	public static void init() throws IOException, InterruptedException {
 		File dir = new File(APP_DIR);
@@ -140,7 +141,58 @@ public class App {
 								break;
 							}
 
-							case "LOG": {
+							case "NEW_TEXT": {
+							//アプリからテキストオブジェクトを作る（フォント描画はdisplay側）。
+							//IDはアプリ側で決める番号で、UPDATE_TEXT/DEL_TEXTで指すのに使う
+							long id = ((Number)message.get("ID")).longValue();
+							long x = ((Number)message.get("X")).longValue();
+							long y = ((Number)message.get("Y")).longValue();
+							long size = ((Number)message.get("SIZE")).longValue();
+							String text = (String)message.get("TEXT");
+							int r = ((Number)message.get("R")).intValue();
+							int g = ((Number)message.get("G")).intValue();
+							int b = ((Number)message.get("B")).intValue();
+							int a = ((Number)message.get("A")).intValue();
+
+							DisplayText text_object = Main.display.create_object(new DisplayText(x, y, size, text, r, g, b, a));
+							text_map.put(id, text_object);
+							break;
+						}
+
+						case "UPDATE_TEXT": {
+							//アプリのテキストオブジェクトを書き換える（位置・大きさ・文字列・色）
+							long id = ((Number)message.get("ID")).longValue();
+							DisplayText text_object = text_map.get(id);
+							if (text_object == null) {
+								break;
+							}
+							long x = ((Number)message.get("X")).longValue();
+							long y = ((Number)message.get("Y")).longValue();
+							long size = ((Number)message.get("SIZE")).longValue();
+							String text = (String)message.get("TEXT");
+							int r = ((Number)message.get("R")).intValue();
+							int g = ((Number)message.get("G")).intValue();
+							int b = ((Number)message.get("B")).intValue();
+							int a = ((Number)message.get("A")).intValue();
+
+							text_object.set_geometry(x, y, size);
+							text_object.set_text(text);
+							text_object.set_color(r, g, b, a);
+							text_object.update();
+							break;
+						}
+
+						case "DEL_TEXT": {
+							//アプリのテキストオブジェクトを消す
+							long id = ((Number)message.get("ID")).longValue();
+							DisplayText text_object = text_map.remove(id);
+							if (text_object != null) {
+								text_object.delete();
+							}
+							break;
+						}
+
+						case "LOG": {
 								Main.logger.print(SeverityLevel.Informational, ((String)message.get("TEXT")));
 								break;
 							}
@@ -163,6 +215,14 @@ public class App {
 						}
 					}
 					fb_list.clear();
+					for (DisplayText text : text_map.values()) {
+						try {
+							text.delete();
+						} catch (IOException e) {
+							Main.logger.print_exception(e);
+						}
+					}
+					text_map.clear();
 
 					//WebUIのWEBPAGEは無(ポート0)を指すようにする
 					HTTPServer.set_webpage_port(0);
