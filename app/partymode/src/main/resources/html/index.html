@@ -24,6 +24,29 @@
 				vertical-align: middle;
 			}
 
+			/*キューと同期モニタを左右に分ける(スマホでは縦積み)*/
+			.LOWER{
+				display: flex;
+				gap: 10px;
+				align-items: flex-start;
+			}
+
+			.QUEUE_AREA{
+				flex: 3;
+				min-width: 0;
+			}
+
+			.SYNC_AREA{
+				flex: 2;
+				min-width: 0;
+			}
+
+			.SYNC_AREA > DIV{
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+
 			.MAIN{
 				display: flex;
 				flex-direction: column;
@@ -197,6 +220,14 @@
 				.MAIN{
 					padding: 5px;
 				}
+
+				.LOWER{
+					flex-direction: column;
+				}
+
+				.QUEUE_AREA, .SYNC_AREA{
+					width: 100%;
+				}
 				.PLATE{
 					margin: 0.5em 0;
 				}
@@ -268,11 +299,19 @@
 					音声のずれ(+で遅らせる): <BUTTON onclick="change_audio_delay(-20)">-20ms</BUTTON> <SPAN ID="AUDIO_DELAY">-</SPAN> <BUTTON onclick="change_audio_delay(20)">+20ms</BUTTON>
 				</DIV>
 			</DIV>
-			<DIV CLASS="PLATE">
-				<DIV>
-					<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
+			<DIV CLASS="LOWER">
+				<DIV CLASS="PLATE QUEUE_AREA">
+					<DIV>
+						<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
+					</DIV>
+					<DIV ID="QUEUE_LIST"></DIV>
 				</DIV>
-				<DIV ID="QUEUE_LIST"></DIV>
+				<DIV CLASS="PLATE SYNC_AREA">
+					<DIV><B>同期モニタ</B></DIV>
+					<DIV>コア: <SPAN ID="SYNC_CORE">-</SPAN></DIV>
+					<DIV>partymode: <SPAN ID="SYNC_PARTYMODE">-</SPAN></DIV>
+					<DIV>display: <SPAN ID="SYNC_DISPLAY">-</SPAN></DIV>
+				</DIV>
 			</DIV>
 		</DIV>
 		<DIV CLASS="ADD_DIALOG" ID="ADD_DIALOG">
@@ -556,6 +595,15 @@
 				setup_telop(document.getElementById("NOW_PLAYING_SCROLL"), document.getElementById("NOW_PLAYING"), "now_playing:" + title);
 			}
 			document.getElementById("NOW_LIVE").style.display = data.live ? "" : "none";
+			if (data.sync) {
+				document.getElementById("SYNC_CORE").textContent = format_sync(data.sync.core);
+				document.getElementById("SYNC_PARTYMODE").textContent = format_sync(data.sync.partymode);
+				let display_text = format_sync(data.sync.display);
+				if (data.sync.display && data.sync.display.frame_age_ms != null) {
+					display_text += " フレーム" + data.sync.display.frame_age_ms + "ms前";
+				}
+				document.getElementById("SYNC_DISPLAY").textContent = display_text;
+			}
 			const new_playing_index = data.playing ? data.index : -1;
 			if (new_playing_index != playing_index) {
 				playing_index = new_playing_index;
@@ -578,6 +626,14 @@
 			await fetch("/api/" + name, {
 				method: "POST"
 			});
+		}
+
+		//同期モニタの1プロセスぶんを表示用文字列にする(単調時刻の秒と、何ms前に取得されたか)
+		function format_sync(entry) {
+			if (!entry) {
+				return "-";
+			}
+			return (entry.time_ns / 1000000000).toFixed(3) + "s (" + entry.age_ms + "ms前)";
 		}
 
 		//自分のIPアドレスを読み込んで挨拶に出す(identiconはIMGのSRCで直接読む)。

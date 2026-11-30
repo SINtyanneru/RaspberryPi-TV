@@ -1,5 +1,8 @@
 #include "display_internal.h"
 
+//最後にフレームが表へ入れ替わった時刻(CLOCK_MONOTONIC、ns)。同期モニタ用
+uint64_t last_frame_nsec = 0;
+
 static void framebuffer_socket_path(struct display_object *object, char *buffer, size_t size) {
 	snprintf(buffer, size, "/tmp/rpitv-buffer-%llu.sock", (unsigned long long)object->id);
 }
@@ -140,6 +143,7 @@ static void *framebuffer_reader_main(void *data) {
 		//以上何も表示できていない場合に最新を出す。書き込み側が実時間より速い
 		//のが通常の状態なら、固まらずに済むための逃げ道）
 		last_swap_msec = complete_msec;
+		last_frame_nsec = now_nsec();
 		pthread_mutex_lock(&server->frame_mutex);
 		uint8_t *tmp = object->frame_front;
 		object->frame_front = object->frame_back;

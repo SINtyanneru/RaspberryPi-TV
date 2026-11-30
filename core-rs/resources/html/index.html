@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<HTML>
+	<HEAD>
+		<TITLE>RaspberryPi TV</TITLE>
+		<META NAME="viewport" CONTENT="width=device-width, initial-scale=1">
+
+		<LINK REL="stylesheet" HREF="https://rumishistem.co.jp/design/rumishistem.css">
+
+		<STYLE>
+			.TITLE{
+				height: 48px;
+
+				padding-left: 10px;
+			}
+
+			.MAIN{
+				width: 100vw;
+				height: calc(100vh - 48px);
+
+				display: flex;
+				flex-direction: row;
+
+				padding: 10px;
+			}
+
+			.CONTROL{
+				flex: 1;
+
+				height: fit-content;
+			}
+
+			.WEBPAGE{
+				flex: 9;
+			}
+
+			button{
+				width: 45px;
+				height: 45px;
+			}
+		</STYLE>
+	</HEAD>
+	<BODY>
+		<H1 CLASS="TITLE">RaspberryPi TV <SPAN ID="VERSION" STYLE="font-size: 0.5em;"></SPAN></H1>
+		<DIV CLASS="MAIN">
+			<TABLE CLASS="CONTROL">
+				<TR>
+					<TD><BUTTON onclick="send_keycode(0x40)">電</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD COLSPAN="2"></TD>
+					<TD><BUTTON onclick="send_keycode(0x01)">↑</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD></TD>
+					<TD><BUTTON onclick="send_keycode(0x03)">←</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x00)">O</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x04)">→</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD COLSPAN="2"></TD>
+					<TD><BUTTON onclick="send_keycode(0x02)">↓</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD COLSPAN="2"><BUTTON STYLE="width: 100px;" onclick="send_keycode(0x71)">戻る</BUTTON></TD>
+					<TD></TD>
+					<TD COLSPAN="2"><BUTTON STYLE="width: 100px;" onclick="send_keycode(0x72)">メニュー</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD><BUTTON onclick="send_keycode(0x4C)">⏮</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x48)">⏪</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x44)">▶</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x49)">⏩</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x4B)">⏭</BUTTON></TD>
+				</TR>
+				<TR>
+					<TD COLSPAN="1"></TD>
+					<TD><BUTTON onclick="send_keycode(0x45)">⏹</BUTTON></TD>
+					<TD><BUTTON onclick="send_keycode(0x46)">⏸</BUTTON></TD>
+				</TR>
+			</TABLE>
+
+			<IFRAME CLASS="WEBPAGE" ID="WEBPAGE"></IFRAME>
+		</DIV>
+	</BODY>
+	<SCRIPT>
+		let ws;
+		let ping_interval = 0;
+		let mel = {
+			webpage: document.getElementById("WEBPAGE")
+		};
+		//表示中のWEBPAGEのポート(同じポートが来たら読み直さない)
+		let current_webpage_port = -1;
+
+		window.addEventListener("load", async function() {
+			connect();
+		});
+
+		function connect() {
+			console.log("再接続中...");
+
+			ws = new WebSocket(`ws://${window.location.host}/ws`);
+			ws.binaryType = "arraybuffer";
+
+			ws.onopen = function() {
+				ping_interval = setInterval(() => {
+					ws.send(new Uint8Array([0x00, 0x00]));
+				}, 5000);
+			};
+
+			ws.onmessage = function(e) {
+				if (e.data instanceof ArrayBuffer) {
+					const view = new DataView(e.data);
+					const type = view.getUint8(0);
+
+					switch (type) {
+						case 0x20: {
+							//バージョン通知。表示と、バージョンアップ検知(キャッシュクリア)に使う
+							const length = view.getInt32(1);
+							const version = new TextDecoder().decode(new Uint8Array(e.data, 5, length));
+							document.getElementById("VERSION").textContent = "V" + version;
+							check_version_upgrade("RTV_CORE_VERSION", version);
+							return;
+						}
+						case 0x31: {
+							const port = view.getInt32(1);
+							//ポートが変わっていないのにsrcを入れ直すとIFRAMEが
+							//再読み込みされて、ちらつきやダイアログ消失の原因になる
+							//(WebSocketの再接続時にも現在のポートが送られてくる)
+							if (port == current_webpage_port) {
+								return;
+							}
+							current_webpage_port = port;
+							if (port == 0) {
+								//アプリが居ないときは無を指す
+								mel.webpage.src = "about:blank";
+							} else {
+								mel.webpage.src = `${window.location.protocol}//${window.location.host}:${port}/`;
+							}
+							return;
+						}
+					}
+				} else {
+					console.log("テキスト受信:", e.data);
+				}
+			};
+
+			ws.onclose = function() {
+				clearInterval(ping_interval);
+				connect();
+			}
+
+			ws.onerror = function() {
+				clearInterval(ping_interval);
+				connect();
+			}
+		}
+
+		function send_keycode(keycode) {
+			ws.send(new Uint8Array([0x01, keycode]));
+		}
+
+		//バージョンアップを検知したら、古いページやスクリプトが残らないよう
+		//キャッシュを消して読み直す
+		async function check_version_upgrade(key, version) {
+			const prev = localStorage.getItem(key);
+			localStorage.setItem(key, version);
+			if (prev == null || prev == version) {
+				return;
+			}
+			localStorage.clear();
+			localStorage.setItem(key, version);
+			if (window.caches != null) {
+				const name_list = await caches.keys();
+				for (const name of name_list) {
+					await caches.delete(name);
+				}
+			}
+			location.reload();
+		}
+	</SCRIPT>
+</HTML>

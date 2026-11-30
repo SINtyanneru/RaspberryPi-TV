@@ -49,6 +49,23 @@ public class HTTPServer {
 	}
 
 	public static void start() {
+		//同期モニタ用に、自分の時刻を共有スロットへ書き続ける
+		Thread sync_thread = new Thread(new Runnable() {
+			@Override
+			public void run() {
+				while (true) {
+					SyncSlot.write("core", String.valueOf(System.nanoTime()));
+					try {
+						Thread.sleep(100);
+					} catch (InterruptedException ex) {
+						return;
+					}
+				}
+			}
+		});
+		sync_thread.setDaemon(true);
+		sync_thread.start();
+
 		Javalin app = Javalin.create().start(80);
 		app.get("/", new Handler() {
 			@Override

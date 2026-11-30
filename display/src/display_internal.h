@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
@@ -251,7 +252,11 @@ int ensure_font(struct server *server);
 int compare_objects(const void *a, const void *b);
 void send_frame_callbacks(struct surface *surface);
 uint64_t now_usec(void);
+uint64_t now_nsec(void);
 void schedule_render(struct server *server);
+
+//framebuffer.c: 最後にフレームが表へ入れ替わった時刻(CLOCK_MONOTONIC、ns)
+extern uint64_t last_frame_nsec;
 
 //framebuffer.c
 int framebuffer_wakeup_callback(int fd, uint32_t mask, void *data);

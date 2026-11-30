@@ -6,8 +6,8 @@ cd "$(dirname "$0")"
 if [ "$1" = "clean" ]; then
 	./display/build.sh clean
 	./hdmi-cec/build.sh clean
-	if command -v mvn >/dev/null 2>&1; then
-		(cd core && mvn -q clean)
+	if command -v cargo >/dev/null 2>&1; then
+		(cd core-rs && cargo clean)
 	fi
 	rm -rf build
 	exit 0
@@ -17,13 +17,13 @@ mkdir -p build
 ./display/build.sh
 ./hdmi-cec/build.sh
 
-#core（Java）はMavenでパッケージし、実行可能jarをbuild/へコピーする
-if command -v mvn >/dev/null 2>&1; then
-	(cd core && mvn -q package)
-	cp core/target/raspberrypi_tv-1.6.0-full.jar build/
-	echo "built: raspberrypi_tv-1.6.0-full.jar"
+#core（Rust）をcargoでビルドし、バイナリをbuild/へコピーする
+if command -v cargo >/dev/null 2>&1; then
+	(cd core-rs && cargo build --release)
+	cp core-rs/target/release/raspberrypi-tv-core build/
+	echo "built: raspberrypi-tv-core"
 else
-	echo "core: mvn not found; skipping raspberrypi_tv jar"
+	echo "core: cargo not found; skipping raspberrypi-tv-core"
 fi
 
 #アプリをビルド
