@@ -44,7 +44,7 @@
 		<DIV CLASS="MAIN">
 			<TABLE CLASS="CONTROL">
 				<TR>
-					<TD><BUTTON onclick="send_keycode(0x40)">電</BUTTON></TD>
+					<TD><BUTTON onclick="send_power()">電</BUTTON></TD>
 				</TR>
 				<TR>
 					<TD COLSPAN="2"></TD>
@@ -157,6 +157,11 @@
 
 		function send_keycode(keycode) {
 			ws.send(new Uint8Array([0x01, keycode]));
+		}
+
+		//電源ボタン: テレビの電源ON+アクティブソースをCECで送ってもらう
+		function send_power() {
+			ws.send(new Uint8Array([0x02]));
 		}
 
 		//バージョンアップを検知したら、古いページやスクリプトが残らないよう

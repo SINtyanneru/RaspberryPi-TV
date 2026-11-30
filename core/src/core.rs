@@ -19,6 +19,8 @@ use crate::update_screen;
 pub enum CoreEvent {
 	Key(u8),
 	AppEnded,
+	//WebUIの電源ボタンが押された
+	PowerButton,
 }
 
 const MENU_PHASE1_MS: i64 = 250;
@@ -285,6 +287,7 @@ impl Core {
 				match event {
 					CoreEvent::Key(key) => self.key_receive(key)?,
 					CoreEvent::AppEnded => self.end_app(),
+					CoreEvent::PowerButton => self.power_button(),
 				}
 			}
 			self.draw()?;
@@ -961,6 +964,15 @@ impl Core {
 			}
 		}
 		Ok(())
+	}
+
+	//WebUIの電源ボタン: テレビの電源を入れて、自機をアクティブソースにする
+	fn power_button(&self) {
+		if let Some(cec) = &self.hdmi_cec {
+			if let Err(e) = cec.power_on() {
+				logger::print_error("power_on", &e);
+			}
+		}
 	}
 
 	//音量はテレビ側で制御する(CECでテレビへ送る)
