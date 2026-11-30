@@ -150,6 +150,9 @@ impl HttpServer {
 									let _ = send_frame(&mut stream, &[0x20]);
 								} else if payload[0] == 0x01 && payload.len() >= 2 {
 									let _ = self.key_tx.send(CoreEvent::Key(payload[1]));
+								} else if payload[0] == 0x02 {
+									//WebUIの電源ボタン
+									let _ = self.key_tx.send(CoreEvent::PowerButton);
 								}
 							}
 							0x9 => {
