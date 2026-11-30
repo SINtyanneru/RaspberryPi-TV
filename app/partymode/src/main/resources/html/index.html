@@ -295,9 +295,6 @@
 				<DIV>
 					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
 				</DIV>
-				<DIV>
-					音声のずれ(+で遅らせる): <BUTTON onclick="change_audio_delay(-20)">-20ms</BUTTON> <SPAN ID="AUDIO_DELAY">-</SPAN> <BUTTON onclick="change_audio_delay(20)">+20ms</BUTTON>
-				</DIV>
 			</DIV>
 			<DIV CLASS="LOWER">
 				<DIV CLASS="PLATE QUEUE_AREA">
@@ -575,16 +572,9 @@
 			seeking = false;
 		});
 
-		load_audio_delay();
 		load_self();
 
 		const source = new EventSource("/api/sse");
-
-		//SSEがつながるたび(初回と、アプリ再起動後の再接続の両方)に遅延を取り直す
-		//(ページを開いたままアプリが再起動すると、表示だけ古い値に残るため)
-		source.addEventListener("open", function(event) {
-			load_audio_delay();
-		});
 
 		source.addEventListener("playtime", function(event) {
 			const data = JSON.parse(event.data);
@@ -658,31 +648,6 @@
 				}
 				location.reload();
 			}
-		}
-
-		let audio_delay_ms = 0;
-
-		//音声の遅延を読み込む
-		async function load_audio_delay() {
-			const res = await fetch("/api/audio_delay");
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
-		}
-
-		//音声の遅延を変更する(再生中はその場で反映される)
-		async function change_audio_delay(delta) {
-			const res = await fetch("/api/audio_delay", {
-				method: "POST",
-				body: JSON.stringify(
-					{
-						"DELAY_MS": audio_delay_ms + delta
-					}
-				)
-			});
-			const json = await res.json();
-			audio_delay_ms = json.DELAY_MS;
-			document.getElementById("AUDIO_DELAY").textContent = audio_delay_ms + "ms";
 		}
 
 		//キューの編集(結果はSSEのplayqueueで反映される)
