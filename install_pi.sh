@@ -46,7 +46,7 @@ After=getty@tty1.service
 [Service]
 Type=idle
 WorkingDirectory=/opt/raspberrypi-tv/build
-ExecStart=/usr/bin/java -XX:+UseZGC -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.4.0-full.jar
+ExecStart=/usr/bin/java -XX:+UseZGC -jar /opt/raspberrypi-tv/build/raspberrypi_tv-1.5.0-full.jar
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 Restart=no
 

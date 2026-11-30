@@ -20,8 +20,8 @@ mkdir -p build
 #core（Java）はMavenでパッケージし、実行可能jarをbuild/へコピーする
 if command -v mvn >/dev/null 2>&1; then
 	(cd core && mvn -q package)
-	cp core/target/raspberrypi_tv-1.4.0-full.jar build/
-	echo "built: raspberrypi_tv-1.4.0-full.jar"
+	cp core/target/raspberrypi_tv-1.5.0-full.jar build/
+	echo "built: raspberrypi_tv-1.5.0-full.jar"
 else
 	echo "core: mvn not found; skipping raspberrypi_tv jar"
 fi
