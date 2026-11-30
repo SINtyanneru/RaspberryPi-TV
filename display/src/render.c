@@ -12,6 +12,26 @@ uint64_t now_usec(void) {
 	return (uint64_t)ts.tv_sec * 1000000 + (uint64_t)ts.tv_nsec / 1000;
 }
 
+uint64_t now_nsec(void) {
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000000000 + (uint64_t)ts.tv_nsec;
+}
+
+//同期モニタ用の共有スロット(tmpfs)へ、描画時刻と最終フレーム到着時刻を書く。
+//各プロセスが時刻を取得するたびに自分のスロットへ書いておき、partymodeの
+//WebUIが読み比べて「各プロセスが生きて時刻を取り続けているか」を見せる
+static void write_sync_slot(uint64_t render_ns) {
+	mkdir("/dev/shm/rtv-sync", 0777);
+	FILE *fp = fopen("/dev/shm/rtv-sync/display.tmp", "w");
+	if (fp == NULL) {
+		return;
+	}
+	fprintf(fp, "%llu %llu", (unsigned long long)render_ns, (unsigned long long)last_frame_nsec);
+	fclose(fp);
+	rename("/dev/shm/rtv-sync/display.tmp", "/dev/shm/rtv-sync/display");
+}
+
 //--- 合成 -----------------------------------------------------------------
 
 //座標計算用にu64をint64へ飽和させる（画面より遥かに大きい値は丸めてよい）
@@ -1026,6 +1046,7 @@ static void render(struct server *server) {
 		//初期化コマンド前は画面が無い
 		return;
 	}
+	write_sync_slot(now_nsec());
 	//プレーン表示のフレームバッファーは、新しいフレームをここでプレーンへ移す
 	update_framebuffer_planes(server);
 	struct backend *backend = server->backend;
