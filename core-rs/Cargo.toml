@@ -1,0 +1,13 @@
+[package]
+name = "raspberrypi-tv-core"
+version = "2.0.0"
+edition = "2021"
+
+#コアのRust版。旧Java版(core/)と同じプロトコルでdisplay・hdmi-cec・
+#子アプリと通信する。依存は最小限に絞る(QR生成とgetifaddrs用)。
+[dependencies]
+qrcodegen = "1.8"
+libc = "0.2"
+
+[profile.release]
+opt-level = 2
