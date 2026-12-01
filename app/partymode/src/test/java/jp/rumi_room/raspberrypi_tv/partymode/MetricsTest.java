@@ -57,6 +57,21 @@ public class MetricsTest {
 	}
 
 	@Test
+	public void diskstatsはディスク全体だけを合計する() {
+		String content = "   8       0 sda 1000 0 20000 100 2000 0 40000 200 0 300 0\n"
+				+ "   8       1 sda1 9000 0 999999 100 9000 0 999999 200 0 300 0\n"
+				+ " 179       0 mmcblk0 100 0 1000 10 200 0 2000 20 0 30 0\n"
+				+ " 179       2 mmcblk0p2 9000 0 999999 100 9000 0 999999 200 0 300 0\n"
+				+ " 259       0 nvme0n1 100 0 3000 10 200 0 1000 20 0 30 0\n"
+				+ " 259       1 nvme0n1p1 9000 0 999999 100 9000 0 999999 200 0 300 0\n"
+				+ "   7       0 loop0 9000 0 999999 100 9000 0 999999 200 0 300 0\n";
+		long[] io = Metrics.parse_diskstats(content);
+		//セクタは512バイト単位。合計はsda+mmcblk0+nvme0n1だけ
+		assertEquals(24000L * 512, io[0]);
+		assertEquals(43000L * 512, io[1]);
+	}
+
+	@Test
 	public void 実機のprocからサンプルが取れる() {
 		Metrics metrics = new Metrics();
 		metrics.sample();

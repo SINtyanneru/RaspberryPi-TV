@@ -22,7 +22,8 @@ public class FfmpegCommand {
 				command.add(input_url);
 			}
 		} else {
-			command.add("-re");
+			//-reは付けない。入力は出力側が詰まる速さで読まれ、音声(ALSA)がDACのレートで
+			//消費されることで、全体のペーシングが音声の時計に同期する
 			if (hw_decoder != null) {
 				if (hw_decoder.equals("vaapi")) {
 					//映像デコードをGPU(VAAPI)へ逃がす。フレームは通常メモリへ
