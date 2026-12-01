@@ -40,7 +40,7 @@
 				vertical-align: middle;
 			}
 
-			/*キューとメトリクスで、操作パネルの残りの面積を専有する(スマホではタブ化)*/
+			/*キューとメトリクスで、操作パネルの残りの面積を専有する(スマホではコントロールも含めてタブ化)*/
 			.LOWER{
 				display: flex;
 				gap: 10px;
@@ -49,7 +49,7 @@
 			}
 
 			/*タブのバー(PCでは出さない。スマホのメディアクリエで表示する)*/
-			.LOWER_TABS{
+			.TABS{
 				display: none;
 			}
 
@@ -399,27 +399,32 @@
 					flex-direction: column;
 				}
 
-				/*キューとメトリクスをタブで切り替える(選ばれていない方は出さない)*/
-				.LOWER_TABS{
+				/*コントロール・キュー・メトリクスをタブで切り替える(選ばれていない面は出さない)*/
+				.TABS{
 					display: flex;
 					gap: 8px;
 					flex-shrink: 0;
+					margin-bottom: 10px;
 				}
 
-				.LOWER_TAB{
+				.TAB{
 					flex: 1;
 				}
 
-				.LOWER_TAB.ACTIVE{
+				.TAB.ACTIVE{
 					background: var(--secondary-color);
 					font-weight: bold;
 				}
 
-				.LOWER[data-tab="queue"] .METRICS_AREA{
+				.MAIN[data-tab="control"] .LOWER{
 					display: none;
 				}
 
-				.LOWER[data-tab="metrics"] .QUEUE_AREA{
+				.MAIN[data-tab="queue"] .CONTROL_AREA, .MAIN[data-tab="queue"] .METRICS_AREA{
+					display: none;
+				}
+
+				.MAIN[data-tab="metrics"] .CONTROL_AREA, .MAIN[data-tab="metrics"] .QUEUE_AREA{
 					display: none;
 				}
 
@@ -478,8 +483,13 @@
 	<BODY>
 		<H1 CLASS="TITLE">Watch Together</H1>
 		<DIV CLASS="WELCOME">ようこそ <IMG ID="SELF_ICON" SRC="/api/self/identicon" ALT=""> <SPAN ID="SELF_IP"></SPAN> <SPAN ID="VERSION" STYLE="float: right;"></SPAN></DIV>
-		<DIV CLASS="MAIN">
-			<DIV CLASS="PLATE">
+		<DIV CLASS="MAIN" ID="MAIN" DATA-TAB="control">
+			<DIV CLASS="TABS">
+				<BUTTON ID="TAB_CONTROL" CLASS="TAB ACTIVE" onclick="switch_tab('control')">コントロール</BUTTON>
+				<BUTTON ID="TAB_QUEUE" CLASS="TAB" onclick="switch_tab('queue')">キュー</BUTTON>
+				<BUTTON ID="TAB_METRICS" CLASS="TAB" onclick="switch_tab('metrics')">メトリクス</BUTTON>
+			</DIV>
+			<DIV CLASS="PLATE CONTROL_AREA">
 				<DIV>
 					<BUTTON onclick="open_add_dialog()">URLを追加</BUTTON>
 				</DIV>
@@ -501,11 +511,7 @@
 					字幕: <SELECT ID="SUBTITLE" onchange="change_subtitle()"></SELECT>
 				</DIV>
 			</DIV>
-			<DIV CLASS="LOWER" ID="LOWER" DATA-TAB="queue">
-				<DIV CLASS="LOWER_TABS">
-					<BUTTON ID="TAB_QUEUE" CLASS="LOWER_TAB ACTIVE" onclick="switch_lower_tab('queue')">キュー</BUTTON>
-					<BUTTON ID="TAB_METRICS" CLASS="LOWER_TAB" onclick="switch_lower_tab('metrics')">メトリクス</BUTTON>
-				</DIV>
+			<DIV CLASS="LOWER">
 				<DIV CLASS="PLATE QUEUE_AREA">
 					<DIV>
 						<BUTTON onclick="confirm_clear_queue()">キューを全消去</BUTTON>
@@ -1114,8 +1120,9 @@
 		}
 
 		//スマホ用: キューとメトリクスのタブを切り替える(PCではタブ自体が出ない)
-		function switch_lower_tab(tab) {
-			document.getElementById("LOWER").dataset.tab = tab;
+		function switch_tab(tab) {
+			document.getElementById("MAIN").dataset.tab = tab;
+			document.getElementById("TAB_CONTROL").classList.toggle("ACTIVE", tab == "control");
 			document.getElementById("TAB_QUEUE").classList.toggle("ACTIVE", tab == "queue");
 			document.getElementById("TAB_METRICS").classList.toggle("ACTIVE", tab == "metrics");
 		}
