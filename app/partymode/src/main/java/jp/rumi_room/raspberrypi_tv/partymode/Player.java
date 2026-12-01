@@ -53,6 +53,9 @@ public class Player {
 	private static AudioSync audio_sync = new AudioSync();
 	private static AtomicBoolean audio_hard_anchor = new AtomicBoolean(true);
 	private static AtomicInteger audio_card_index = new AtomicInteger(-1);
+	//メトリクスの同期表示用: 直近の計測(音声の位置-再生時計の差msと、計測したnanoTime)
+	private static AtomicLong audio_offset_ms = new AtomicLong(0);
+	private static AtomicLong audio_sample_ns = new AtomicLong(0);
 	private static AtomicReference<Process> playing_process = new AtomicReference<>(null);
 	private static AtomicLong seek_request_ms = new AtomicLong(-1);
 	//次に再生するアイテムの指定(次へ・前へ・再生中のアイテムが削除された時に使う)
@@ -456,6 +459,15 @@ public class Player {
 		}
 	}
 
+	//音声マスター時計の直近の計測[差ms, 計測nanoTime]。まだ計測が無ければnull
+	public static long[] get_audio_sync() {
+		long sample_ns = audio_sample_ns.get();
+		if (sample_ns == 0) {
+			return null;
+		}
+		return new long[] { audio_offset_ms.get(), sample_ns };
+	}
+
 	public static String get_video_codec() {
 		return video_codec.get();
 	}
@@ -646,6 +658,8 @@ public class Player {
 							long audio_position_ms = audio_sync.read_position_ms(audio_card_index.get());
 							if (audio_position_ms >= 0) {
 								long error_ms = audio_position_ms - clock_position_ms();
+								audio_offset_ms.set(error_ms);
+								audio_sample_ns.set(System.nanoTime());
 								boolean hard = audio_hard_anchor.getAndSet(false);
 								clock_base_ms.addAndGet(AudioSync.correction(error_ms, hard));
 							}

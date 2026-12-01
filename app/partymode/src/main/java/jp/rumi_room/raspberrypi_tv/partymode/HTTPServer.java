@@ -101,6 +101,18 @@ public class HTTPServer {
 			}
 			sync.put(name, entry);
 		}
+		//audio: 音声の時計はスロットを持たないので、partymodeの時刻へ
+		//「聞こえている位置と再生時計の差」を足して、他の行と同じ形に乗せる
+		Object partymode_entry = sync.get("partymode");
+		long[] audio_sync = Player.get_audio_sync();
+		if (partymode_entry instanceof Map && audio_sync != null && now_ns - audio_sync[1] < 2000000000L) {
+			@SuppressWarnings("unchecked")
+			Map<String, Object> pm = (Map<String, Object>) partymode_entry;
+			Map<String, Object> entry = new HashMap<>();
+			entry.put("time_ns", ((Number) pm.get("time_ns")).longValue() + audio_sync[0] * 1000000L);
+			entry.put("age_ms", (now_ns - audio_sync[1]) / 1000000L);
+			sync.put("audio", entry);
+		}
 		return sync;
 	}
 

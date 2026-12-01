@@ -1,2 +1,2 @@
 NAME=Watch Together
-START=/usr/bin/java -XX:+UseZGC -XX:ConcGCThreads=1 -jar main.jar --start
+START=/usr/bin/java --enable-native-access=ALL-UNNAMED -XX:+UseZGC -XX:ConcGCThreads=1 -jar main.jar --start

@@ -11,6 +11,8 @@ use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
+use crate::logger::{self, Severity};
+
 const COMMAND_INIT: u8 = 0x00;
 const COMMAND_CREATE_OBJECT: u8 = 0x01;
 const COMMAND_UPDATE_OBJECT: u8 = 0x02;
@@ -256,6 +258,11 @@ impl Display {
 			.stdout(Stdio::piped())
 			.stderr(Stdio::inherit())
 			.spawn()?;
+		//描画は遅延が目に付くので、子プロセスだけ最優先(nice -20)で動かす。
+		//失敗しても起動は続ける(開発環境では一般ユーザーなので権限が無い)
+		if unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), -20) } != 0 {
+			logger::print(Severity::Info, &format!("Display nice failed: {}", io::Error::last_os_error()));
+		}
 		self.out = child.stdin.take();
 		self.in_ = child.stdout.take();
 		self.child = Some(child);

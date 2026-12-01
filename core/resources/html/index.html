@@ -37,11 +37,63 @@
 				width: 45px;
 				height: 45px;
 			}
+
+			/*タブのバー(PCでは出さない。スマホのメディアクリエで表示する)*/
+			.TABS{
+				display: none;
+			}
+
+			/*スマホ向け:リモコンとアプリをタブで切り替える*/
+			@media (max-width: 640px) {
+				.MAIN{
+					flex-direction: column;
+				}
+
+				.TABS{
+					display: flex;
+					gap: 8px;
+					flex-shrink: 0;
+					width: 100%;
+				}
+
+				.TAB{
+					flex: 1;
+					width: auto;
+					height: 44px;
+				}
+
+				.TAB.ACTIVE{
+					font-weight: bold;
+				}
+
+				.MAIN[data-tab="remote"] .WEBPAGE{
+					display: none;
+				}
+
+				.MAIN[data-tab="app"] .CONTROL{
+					display: none;
+				}
+
+				.CONTROL{
+					flex: none;
+					align-self: center;
+				}
+
+				.WEBPAGE{
+					flex: 1;
+					width: 100%;
+					min-height: 0;
+				}
+			}
 		</STYLE>
 	</HEAD>
 	<BODY>
 		<H1 CLASS="TITLE">RaspberryPi TV <SPAN ID="VERSION" STYLE="font-size: 0.5em;"></SPAN></H1>
-		<DIV CLASS="MAIN">
+		<DIV CLASS="MAIN" ID="MAIN" DATA-TAB="remote">
+			<DIV CLASS="TABS">
+				<BUTTON ID="TAB_REMOTE" CLASS="TAB ACTIVE" onclick="switch_tab('remote')">リモコン</BUTTON>
+				<BUTTON ID="TAB_APP" CLASS="TAB" onclick="switch_tab('app')">アプリ</BUTTON>
+			</DIV>
 			<TABLE CLASS="CONTROL">
 				<TR>
 					<TD><BUTTON onclick="send_power()">電</BUTTON></TD>
@@ -153,6 +205,13 @@
 				clearInterval(ping_interval);
 				connect();
 			}
+		}
+
+		//スマホ用タブの切り替え(PCではタブ自体が出ない)
+		function switch_tab(tab) {
+			document.getElementById("MAIN").dataset.tab = tab;
+			document.getElementById("TAB_REMOTE").classList.toggle("ACTIVE", tab == "remote");
+			document.getElementById("TAB_APP").classList.toggle("ACTIVE", tab == "app");
 		}
 
 		function send_keycode(keycode) {

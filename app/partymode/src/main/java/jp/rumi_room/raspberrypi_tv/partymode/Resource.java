@@ -21,7 +21,13 @@ public class Resource {
 		try {
 			return Optional.of(in.readAllBytes());
 		} catch (IOException ex) {
-			System.err.print(Main.stack_trace_string(ex));
+			//標準エラーはRSDF通信へ合流しているため、ログとして送る
+			try {
+				Main.send_message(Main.message_map(
+					"TYPE", "LOG",
+					"TEXT", Main.stack_trace_string(ex)));
+			} catch (Exception ignored) {
+			}
 			return Optional.empty();
 		}
 	}

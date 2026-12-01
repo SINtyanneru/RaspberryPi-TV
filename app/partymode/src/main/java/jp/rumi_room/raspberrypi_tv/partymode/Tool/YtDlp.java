@@ -2,6 +2,7 @@ package jp.rumi_room.raspberrypi_tv.partymode.Tool;
 
 import java.awt.image.BufferedImage;
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
@@ -10,6 +11,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -20,6 +22,7 @@ import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jp.rumi_room.raspberrypi_tv.partymode.Main;
 
 //yt-dlpのラッパー
 public class YtDlp {
@@ -190,6 +193,14 @@ public class YtDlp {
 		return download_impl(url, out_dir, file_name, subtitle_language_list, listener);
 	}
 
+	//ダウンロード用フォーマット。再生時のデコードを軽くするためH.264・1080pまでを
+	//優先する。フレームレートは30fpsまでで、60fpsの動画は30fps版を選んで落とす
+	//(30fps以下の動画はそのまま。fpsが不明なフォーマットも候補に残す。
+	//30fps版が無い動画は、最後の候補で元のフレームレートのまま落とす)
+	public static String download_format() {
+		return "bv*[vcodec^=avc1][height<=1080][fps<=?30]+ba*/bv*[height<=1080][fps<=?30]+ba*/bv*[vcodec^=avc1][height<=1080]+ba*/bv*[height<=1080]+ba*/bv*+ba*";
+	}
+
 	private static boolean download_impl(URI url, File out_dir, String file_name, List<String> subtitle_language_list, ProgressListener listener) throws Exception {
 		String sub_langs;
 		if (subtitle_language_list == null || subtitle_language_list.size() == 0) {
@@ -206,8 +217,7 @@ public class YtDlp {
 		}
 
 		List<String> command_list = make_command(
-			//再生時のデコードを軽くするため、H.264・1080pまでを優先する(無ければ次の候補へ)
-			"-f", "bv*[vcodec^=avc1][height<=1080]+ba*/bv*[height<=1080]+ba*/bv*+ba*",
+			"-f", download_format(),
 			"--audio-multistreams",
 			"--merge-output-format", "mkv",
 			"--write-subs",
@@ -230,7 +240,11 @@ public class YtDlp {
 		int[] last_progress = new int[]{-1, -1};
 		boolean success;
 		if (listener == null) {
-			Process process = new ProcessBuilder(command_list).inheritIO().start();
+			//標準入出力はRSDF通信用なので、yt-dlpの出力はログファイルへ逃がす
+			ProcessBuilder builder = new ProcessBuilder(command_list);
+			builder.redirectErrorStream(true);
+			builder.redirectOutput(ProcessBuilder.Redirect.appendTo(new File(out_dir, "yt-dlp.log")));
+			Process process = builder.start();
 			success = process.waitFor() == 0;
 		} else {
 			//進捗行を1行ずつ受け取るため --newline を足し、[download] NN% の行を拾う
@@ -239,14 +253,33 @@ public class YtDlp {
 			builder.redirectErrorStream(true);
 			Process process = builder.start();
 			BufferedReader reader = new BufferedReader(new InputStreamReader(process.getInputStream()));
+			//yt-dlpの出力は診断用にログファイルへ残す。
+			//標準出力・標準エラーはどちらもRSDF通信へ合流しているため、1行でも書くと通信が壊れる
+			BufferedWriter log_writer = null;
+			try {
+				log_writer = Files.newBufferedWriter(new File(out_dir, "yt-dlp.log").toPath(), StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+			} catch (IOException ignored) {
+			}
 			String line;
 			while ((line = reader.readLine()) != null) {
-				//stdoutはRSDFプロトコル用なので、yt-dlpの出力はstderrへ
-				System.err.println(line);
+				if (log_writer != null) {
+					try {
+						log_writer.write(line);
+						log_writer.newLine();
+						log_writer.flush();
+					} catch (IOException ignored) {
+					}
+				}
 				Matcher matcher = PROGRESS_PATTERN.matcher(line);
 				if (matcher.find()) {
 					int percent = (int) Double.parseDouble(matcher.group(1));
 					fire_progress(listener, last_progress, 1, percent);
+				}
+			}
+			if (log_writer != null) {
+				try {
+					log_writer.close();
+				} catch (IOException ignored) {
 				}
 			}
 			success = process.waitFor() == 0;
@@ -262,13 +295,23 @@ public class YtDlp {
 			try {
 				normalize_loudness(out_file, listener, last_progress);
 			} catch (Exception ex) {
-				System.err.println("音量均一化に失敗(元のファイルをそのまま使う): " + ex);
+				log("音量均一化に失敗(元のファイルをそのまま使う): " + ex);
 			}
 		}
 		if (listener != null) {
 			fire_progress(listener, last_progress, STEP_COUNT, 100);
 		}
 		return true;
+	}
+
+	//コア側へログを送る(標準出力・標準エラーはRSDF通信用なので直接は書けない)
+	private static void log(String text) {
+		try {
+			Main.send_message(Main.message_map(
+				"TYPE", "LOG",
+				"TEXT", text));
+		} catch (Exception ignored) {
+		}
 	}
 
 	//進捗を通知する(ステップと進捗の組が同じなら連続通知はしない)
@@ -306,7 +349,7 @@ public class YtDlp {
 					return;
 				} catch (Exception ex) {
 					//固定ゲイン適用に失敗したら、loudnormの経路でやり直す
-					System.err.println("固定ゲインでの均一化に失敗(loudnormへ切り替える): " + ex);
+					log("固定ゲインでの均一化に失敗(loudnormへ切り替える): " + ex);
 				}
 			}
 		}

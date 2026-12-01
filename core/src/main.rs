@@ -185,20 +185,25 @@ fn self_check() {
 	}
 	ok_println("etc dir OK.");
 
-	//インターネット
-	let internet_ok = std::process::Command::new("curl")
-		.args(["-fsSL", "-m", "15", "https://rumi-room.net/", "-o", "/dev/null"])
-		.stdin(std::process::Stdio::null())
-		.stdout(std::process::Stdio::null())
-		.stderr(std::process::Stdio::null())
-		.status()
-		.map(|status| status.success())
-		.unwrap_or(false);
-	if internet_ok {
-		ok_println("Internet connection OK.");
-	} else {
-		error_println("Internet connection Error");
-		std::process::exit(1);
+	//インターネット(ネットワークの立ち上がり待ち等で失敗することがあるので、
+	//成功するまで無限に試す。他のチェック項目は従来どおりエラーで終わる)
+	let mut try_count = 0;
+	loop {
+		try_count += 1;
+		let internet_ok = std::process::Command::new("curl")
+			.args(["-fsSL", "-m", "15", "https://rumi-room.net/", "-o", "/dev/null"])
+			.stdin(std::process::Stdio::null())
+			.stdout(std::process::Stdio::null())
+			.stderr(std::process::Stdio::null())
+			.status()
+			.map(|status| status.success())
+			.unwrap_or(false);
+		if internet_ok {
+			ok_println("Internet connection OK.");
+			break;
+		}
+		error_println(&format!("Internet connection Error (try {}), retrying in 5 seconds...", try_count));
+		std::thread::sleep(std::time::Duration::from_secs(5));
 	}
 }
 

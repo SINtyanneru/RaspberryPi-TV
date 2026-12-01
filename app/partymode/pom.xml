@@ -4,7 +4,7 @@
 	<groupId>jp.rumi_room.raspberrypi_tv</groupId>
 	<artifactId>partymode</artifactId>
 	<packaging>jar</packaging>
-	<version>1.18.0</version>
+	<version>1.21.0</version>
 	<name>partymode</name>
 	<url>http://maven.apache.org</url>
 
@@ -58,6 +58,13 @@
 			<groupId>org.slf4j</groupId>
 			<artifactId>slf4j-nop</artifactId>
 			<version>2.0.17</version>
+		</dependency>
+
+		<!--SQLite(キャッシュ管理DB)-->
+		<dependency>
+			<groupId>org.xerial</groupId>
+			<artifactId>sqlite-jdbc</artifactId>
+			<version>3.54.1.0</version>
 		</dependency>
 	</dependencies>
 

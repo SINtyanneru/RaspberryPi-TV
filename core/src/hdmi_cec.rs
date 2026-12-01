@@ -11,6 +11,8 @@
 
 use std::io::{self, Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
+
+use crate::logger::{self, Severity};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
@@ -107,6 +109,11 @@ impl HdmiCec {
 				.stdout(Stdio::piped())
 				.stderr(Stdio::inherit())
 				.spawn()?;
+			//CECはキー応答の即時性が要るので、子プロセスだけ最優先(nice -20)で動かす。
+			//失敗しても起動は続ける(開発環境では一般ユーザーなので権限が無い)
+			if unsafe { libc::setpriority(libc::PRIO_PROCESS, child.id(), -20) } != 0 {
+				logger::print(Severity::Info, &format!("HDMI-CEC nice failed: {}", io::Error::last_os_error()));
+			}
 			*self.out.lock().unwrap() = child.stdin.take();
 			let stdout = child.stdout.take();
 			*child_slot = Some(child);

@@ -22,8 +22,10 @@ public class FfmpegCommand {
 				command.add(input_url);
 			}
 		} else {
-			//-reは付けない。入力は出力側が詰まる速さで読まれ、音声(ALSA)がDACのレートで
-			//消費されることで、全体のペーシングが音声の時計に同期する
+			//入力を実時間で読む。-reを外してALSAの消費にペーシングを任せる案は
+			//実機で映像だけが先へ進んでしまったため不採用(1.17.0で試して1.17.1で撤回)。
+			//音声マスター時計は再生時計の補正(AudioSync)だけに留める
+			command.add("-re");
 			if (hw_decoder != null) {
 				if (hw_decoder.equals("vaapi")) {
 					//映像デコードをGPU(VAAPI)へ逃がす。フレームは通常メモリへ
