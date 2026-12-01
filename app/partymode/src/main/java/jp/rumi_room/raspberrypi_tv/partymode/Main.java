@@ -58,6 +58,13 @@ public class Main {
 			System.exit(1);
 		}
 
+		//キャッシュ管理DB(SQLite)。初回は今までのキャッシュを全クリアしてから作る
+		try {
+			CacheDb.init(cache_dir);
+		} catch (Exception ex) {
+			System.exit(1);
+		}
+
 		send_message(message_map(
 			"TYPE", "READY"));
 

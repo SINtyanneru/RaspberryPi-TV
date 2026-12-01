@@ -100,6 +100,7 @@ public class Core {
 				Path cache_dir = pi.get_file_path().getParent();
 				if (Files.exists(cache_dir.resolve("video.mkv"))) {
 					pi.set_downloaded(true);
+					CacheDb.touch(pi);
 					HTTPServer.broadcast_playqueue();
 					send_log("再生キューに追加(キャッシュ済み): " + pi.get_title());
 					Player.add_wait_queue(pi.get_id());
@@ -138,6 +139,7 @@ public class Core {
 				}
 
 				pi.set_downloaded(true);
+				CacheDb.regist(pi);
 				HTTPServer.broadcast_playqueue();
 
 				send_log("再生キューに追加: " + pi.get_title());
