@@ -49,7 +49,7 @@ WorkingDirectory=/opt/raspberrypi-tv/build
 ExecStart=/opt/raspberrypi-tv/build/raspberrypi-tv-core
 Environment=XDG_RUNTIME_DIR=/run/raspberrypi-tv
 #再生(ffmpeg・display)を邪魔しないよう、この木全体の優先度を上げる
-Nice=-15
+Nice=-10
 Restart=no
 
 [Install]
