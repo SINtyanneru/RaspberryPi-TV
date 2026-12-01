@@ -19,6 +19,13 @@ import jp.rumi_room.raspberrypi_tv.partymode.Type.PlayItemType;
 //FfmpegCommandのコマンドライン組み立ての特性テスト
 public class FfmpegCommandTest {
 	@Test
+	public void reは付かない() {
+		//ペーシングは音声(ALSA)の消費に任せるので、-reでシステム時計に縛らない
+		List<String> command_list = FfmpegCommand.build(make_item(), new ArrayList<>(), 0, null, "hdmi:CARD=vc4hdmi0,DEV=0");
+		assertFalse(command_list.contains("-re"));
+	}
+
+	@Test
 	public void 音声フィルタは付かない() {
 		List<String> command_list = FfmpegCommand.build(make_item(), new ArrayList<>(), 0, null, "hdmi:CARD=vc4hdmi0,DEV=0");
 		assertFalse(command_list.contains("-af"));

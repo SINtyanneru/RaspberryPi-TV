@@ -41,13 +41,18 @@ public class Player {
 	//再生中の動画自体の情報(WebUIのFPSグループ表示用)
 	private static AtomicReference<String> video_codec = new AtomicReference<>(null);
 	private static AtomicReference<Double> video_fps = new AtomicReference<>(null);
-	//再生時計。システム時計(System.nanoTime、ナノ秒)を唯一の基準にして、
-	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)
+	//再生時計。基本はシステム時計(System.nanoTime、ナノ秒)で進め、
+	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)。
+	//ただし音はDACのレートで進むため、AudioSyncの推定位置へ少しずつ寄せて同期させる
 	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime、
 	//clock_pause_ns: 一時停止した時のnanoTime(0=停止していない)
 	private static AtomicLong clock_base_ms = new AtomicLong(0);
 	private static AtomicLong clock_start_ns = new AtomicLong(0);
 	private static AtomicLong clock_pause_ns = new AtomicLong(0);
+	//音声マスター時計と、その出力先ALSAカードの番号(-1は不明で補正しない)
+	private static AudioSync audio_sync = new AudioSync();
+	private static AtomicBoolean audio_hard_anchor = new AtomicBoolean(true);
+	private static AtomicInteger audio_card_index = new AtomicInteger(-1);
 	private static AtomicReference<Process> playing_process = new AtomicReference<>(null);
 	private static AtomicLong seek_request_ms = new AtomicLong(-1);
 	//次に再生するアイテムの指定(次へ・前へ・再生中のアイテムが削除された時に使う)
@@ -75,6 +80,7 @@ public class Player {
 	private static String detect_audio_device() {
 		try {
 			String hdmi_id = null;
+			int hdmi_index = -1;
 			for (String line : Files.readAllLines(Path.of("/proc/asound/cards"))) {
 				//行の形: " 1 [HDMI           ]: HDA-Intel - HDA Intel HDMI"
 				int open = line.indexOf('[');
@@ -85,19 +91,33 @@ public class Player {
 				String id = line.substring(open + 1, close).trim();
 				if (id.startsWith("vc4hdmi")) {
 					//PiのHDMIが最優先
+					audio_card_index.set(parse_card_index(line));
 					return "hdmi:CARD=" + id + ",DEV=0";
 				}
 				if (hdmi_id == null && (id.contains("HDMI") || line.substring(close + 1).contains("HDMI"))) {
 					hdmi_id = id;
+					hdmi_index = parse_card_index(line);
 				}
 			}
 			if (hdmi_id != null) {
+				audio_card_index.set(hdmi_index);
 				return "hdmi:CARD=" + hdmi_id + ",DEV=0";
 			}
 		} catch (Exception ex) {
 			//読めなかったら従来のPi向けに倒す
 		}
 		return "hdmi:CARD=vc4hdmi0,DEV=0";
+	}
+
+	// /proc/asound/cardsの行頭にあるカード番号を取り出す。取れない時は-1
+	private static int parse_card_index(String line) {
+		try {
+			String trimmed = line.trim();
+			int space = trimmed.indexOf(' ');
+			return Integer.parseInt(trimmed.substring(0, space));
+		} catch (Exception ex) {
+			return -1;
+		}
 	}
 	//再生中アイテムの字幕ストリーム一覧と、選択中の字幕(-1は無し)
 	private static AtomicReference<List<Map<String, Object>>> subtitle_list = new AtomicReference<>(new ArrayList<>());
@@ -621,6 +641,15 @@ public class Player {
 					//同期モニタ用に、時刻を取得するたびに共有スロットへ書く
 					SyncSlot.write("partymode", System.nanoTime() + " " + play_position_ms.get());
 					if (playing_id.get() != null) {
+						//音声マスター時計: DACの再生位置へ再生時計を寄せる
+						if (paused.get() == false && playing_process.get() != null) {
+							long audio_position_ms = audio_sync.read_position_ms(audio_card_index.get());
+							if (audio_position_ms >= 0) {
+								long error_ms = audio_position_ms - clock_position_ms();
+								boolean hard = audio_hard_anchor.getAndSet(false);
+								clock_base_ms.addAndGet(AudioSync.correction(error_ms, hard));
+							}
+						}
 						long position_ms = clock_position_ms();
 						play_position_ms.set(position_ms);
 						if (Math.abs(position_ms - last_notify_ms) >= 250) {
@@ -757,6 +786,9 @@ public class Player {
 					play_position_ms.set(start_offset_ms);
 					//再生時計をこの位置からシステム時計で進め始める
 					clock_reset(start_offset_ms);
+					//音声マスター時計もこのストリームに合わせて張り直す
+					audio_sync.reset_stream(start_offset_ms);
+					audio_hard_anchor.set(true);
 					notify_position();
 
 					Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.to(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
