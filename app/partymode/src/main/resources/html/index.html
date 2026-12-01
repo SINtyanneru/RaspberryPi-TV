@@ -531,6 +531,11 @@
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_DISPLAY"></DIV></DIV>
 							<DIV CLASS="GAUGE_TEXT SYNC_TEXT" ID="SYNC_DISPLAY">-</DIV>
 						</DIV>
+						<DIV CLASS="GAUGE_ROW">
+							<DIV CLASS="GAUGE_LABEL">audio</DIV>
+							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_CENTER"></DIV><DIV CLASS="GAUGE_BAR CENTERED" ID="GAUGE_AUDIO"></DIV></DIV>
+							<DIV CLASS="GAUGE_TEXT SYNC_TEXT" ID="SYNC_AUDIO">-</DIV>
+						</DIV>
 					</FIELDSET>
 					<FIELDSET>
 						<LEGEND>パフォーマンス</LEGEND>
@@ -864,6 +869,7 @@
 				set_sync_gauge("CORE", data.sync.core, base_ns);
 				set_sync_gauge("PARTYMODE", data.sync.partymode, base_ns);
 				set_sync_gauge("DISPLAY", data.sync.display, base_ns);
+				set_sync_gauge("AUDIO", data.sync.audio, base_ns);
 				if (data.sync.display && data.sync.display.frame_age_ms != null) {
 					document.getElementById("SYNC_DISPLAY").textContent += " フレーム" + data.sync.display.frame_age_ms + "ms前";
 				}
