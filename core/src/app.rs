@@ -18,6 +18,16 @@ use crate::rsdf::{dict, RsdfValue};
 
 const APP_DIR: &str = "app/";
 
+//アプリからのフレーム長の上限
+const MAX_FRAME_LENGTH: i32 = 1024 * 1024;
+
+//アプリからのフレーム長が妥当かどうか。子アプリの標準エラー出力などが
+//通信に混ざると、先頭のゴミをフレーム長として読んで永遠に待ち続けてしまうため、
+//ありえない長さは通信の破損として扱う
+fn is_valid_frame_length(length: i32) -> bool {
+	length > 0 && length <= MAX_FRAME_LENGTH
+}
+
 #[derive(Clone)]
 pub struct AppInfo {
 	pub id: String,
@@ -138,8 +148,17 @@ impl AppManager {
 			if reader.read_exact(&mut header).is_err() {
 				break;
 			}
-			let length = i32::from_be_bytes(header) as usize;
-			let mut body = vec![0u8; length];
+			let length = i32::from_be_bytes(header);
+			if is_valid_frame_length(length) == false {
+				logger::print_error("App stream", &io::Error::new(io::ErrorKind::InvalidData, format!("invalid frame length: {}", length)));
+				//壊れた通信のまま子プロセスを残しても復旧しないので終了させる
+				//(このあと通常の終了処理(AppEnded)へ進む)
+				if let Some(mut child) = self.app_child.lock().unwrap().take() {
+					let _ = child.kill();
+				}
+				break;
+			}
+			let mut body = vec![0u8; length as usize];
 			if reader.read_exact(&mut body).is_err() {
 				break;
 			}
@@ -266,5 +285,21 @@ impl AppManager {
 		out.write_all(&rsdf)?;
 		out.flush()?;
 		Ok(())
+	}
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	#[test]
+	fn フレーム長の妥当性() {
+		assert!(is_valid_frame_length(1));
+		assert!(is_valid_frame_length(MAX_FRAME_LENGTH));
+		assert!(is_valid_frame_length(0) == false);
+		assert!(is_valid_frame_length(-1) == false);
+		assert!(is_valid_frame_length(MAX_FRAME_LENGTH + 1) == false);
+		//JDKの警告文の先頭4バイト("WARN")は巨大な値になる
+		assert!(is_valid_frame_length(i32::from_be_bytes(*b"WARN")) == false);
 	}
 }
