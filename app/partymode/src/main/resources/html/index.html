@@ -439,7 +439,7 @@
 					gap: 8px;
 				}
 				.CONTROLS BUTTON{
-					flex: 1 1 28%;
+					flex: 1 1 22%;
 				}
 
 				.SEEK_ROW{
@@ -447,19 +447,21 @@
 				}
 
 				.QUEUE_ITEM{
-					flex-direction: column;
-					align-items: stretch;
+					flex-direction: row;
+					align-items: center;
 				}
 				.QUEUE_ITEM IMG{
-					width: 100%;
-					height: auto;
-					aspect-ratio: 16 / 9;
+					width: 112px;
+					height: 63px;
+					flex-shrink: 0;
 				}
 				.QUEUE_BUTTONS{
-					flex-direction: row;
+					flex-direction: column;
+					gap: 2px;
 				}
 				.QUEUE_BUTTONS BUTTON{
-					flex: 1;
+					min-height: 28px;
+					padding: 0 6px;
 				}
 			}
 		</STYLE>
