@@ -11,12 +11,14 @@ import java.util.Map;
 
 //WebUIの「パフォーマンス」表示用に、システム指標を集める。
 //CPU使用率は/proc/stat、メモリは/proc/meminfo、通信量は/proc/net/dev、
-//ディスクはルートファイルシステム、FPSはdisplayの同期スロットの
-//フレーム累計から出す。使用率と通信量とFPSは前回サンプルとの差分で
-//計算するため、このクラスは前回の値を保持する(1秒ごとにsampleを呼ぶ前提)
+//ディスク容量はルートファイルシステム、読み書き量は/proc/diskstats、
+//FPSはdisplayの同期スロットのフレーム累計から出す。使用率と通信量と
+//読み書き量とFPSは前回サンプルとの差分で計算するため、このクラスは
+//前回の値を保持する(1秒ごとにsampleを呼ぶ前提)
 public class Metrics {
 	private Map<String, long[]> prev_cpu_map = null;
 	private long[] prev_net = null;
+	private long[] prev_disk_io = null;
 	private long prev_sample_ns = 0;
 	private long prev_frame_count = -1;
 	private long prev_frame_ns = 0;
@@ -95,6 +97,27 @@ public class Metrics {
 		return new long[] { rx, tx };
 	}
 
+	///proc/diskstatsの内容から、ディスク全体(パーティションを除く)の
+	//[読みバイト, 書きバイト]を返す。セクタ数は512バイト単位で数えられている
+	static long[] parse_diskstats(String content) {
+		long read_sector = 0;
+		long write_sector = 0;
+		for (String line : content.split("\n")) {
+			String[] part_list = line.trim().split("\\s+");
+			if (part_list.length < 10 || is_whole_disk(part_list[2]) == false) {
+				continue;
+			}
+			read_sector += Long.parseLong(part_list[5]);
+			write_sector += Long.parseLong(part_list[9]);
+		}
+		return new long[] { read_sector * 512, write_sector * 512 };
+	}
+
+	//パーティションやループデバイスを除いた、ディスク全体のデバイス名かどうか
+	static boolean is_whole_disk(String name) {
+		return name.matches("sd[a-z]+|hd[a-z]+|vd[a-z]+|xvd[a-z]+|nvme[0-9]+n[0-9]+|mmcblk[0-9]+");
+	}
+
 	//1回分の指標を集めて返す
 	public Map<String, Object> sample() {
 		Map<String, Object> result = new HashMap<>();
@@ -140,7 +163,7 @@ public class Metrics {
 		} catch (Exception ignored) {
 		}
 
-		//ディスク(ルートファイルシステム)
+		//ディスク(容量はルートファイルシステム、読み書き量は/proc/diskstats)
 		try {
 			File root = new File("/");
 			long total_byte = root.getTotalSpace();
@@ -150,6 +173,15 @@ public class Metrics {
 				disk.put("percent", Math.round(used_byte * 1000.0 / total_byte) / 10.0);
 				disk.put("total", total_byte);
 				disk.put("used", used_byte);
+				long[] disk_io = parse_diskstats(Files.readString(Path.of("/proc/diskstats")));
+				if (prev_disk_io != null && prev_sample_ns > 0) {
+					double sec = (now_ns - prev_sample_ns) / 1000000000.0;
+					if (sec > 0) {
+						disk.put("read_per_sec", Math.round((disk_io[0] - prev_disk_io[0]) / sec));
+						disk.put("write_per_sec", Math.round((disk_io[1] - prev_disk_io[1]) / sec));
+					}
+				}
+				prev_disk_io = disk_io;
 				result.put("disk", disk);
 			}
 		} catch (Exception ignored) {

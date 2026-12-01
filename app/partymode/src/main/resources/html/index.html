@@ -171,6 +171,15 @@
 				color: #2196f3;
 			}
 
+			/*ディスク読み書きの凡例(グラフの線と同じ色)*/
+			.DISK_READ{
+				color: #ff9800;
+			}
+
+			.DISK_WRITE{
+				color: #9c27b0;
+			}
+
 			.PERF_ROW{
 				margin: 8px 0;
 			}
@@ -537,6 +546,8 @@
 						<DIV CLASS="PERF_ROW">
 							<DIV CLASS="PERF_LABEL"><SPAN>ディスク</SPAN><SPAN ID="DISK_TEXT">-</SPAN></DIV>
 							<DIV CLASS="GAUGE"><DIV CLASS="GAUGE_BAR" ID="DISK_BAR"></DIV></DIV>
+							<DIV CLASS="PERF_LABEL"><SPAN></SPAN><SPAN><SPAN CLASS="DISK_READ">読込 <SPAN ID="DISK_READ_TEXT">-</SPAN></SPAN> <SPAN CLASS="DISK_WRITE">書込 <SPAN ID="DISK_WRITE_TEXT">-</SPAN></SPAN></SPAN></DIV>
+							<CANVAS ID="DISK_GRAPH" WIDTH="300" HEIGHT="36"></CANVAS>
 						</DIV>
 						<DIV CLASS="PERF_ROW">
 							<DIV CLASS="PERF_LABEL"><SPAN>ネットワーク</SPAN><SPAN><SPAN CLASS="NET_RX">↓RX <SPAN ID="NET_RX_TEXT">-</SPAN></SPAN> <SPAN CLASS="NET_TX">↑TX <SPAN ID="NET_TX_TEXT">-</SPAN></SPAN></SPAN></DIV>
@@ -875,6 +886,20 @@
 			if (data.disk) {
 				document.getElementById("DISK_TEXT").textContent = data.disk.percent.toFixed(1) + "% (" + format_pair(data.disk.total, data.disk.used) + ")";
 				set_bar("DISK_BAR", data.disk.percent, 80, 95);
+				if (data.disk.read_per_sec != null) {
+					disk_read_history.push(data.disk.read_per_sec);
+					disk_write_history.push(data.disk.write_per_sec);
+					if (disk_read_history.length > HISTORY_LEN) {
+						disk_read_history.shift();
+						disk_write_history.shift();
+					}
+					draw_graph("DISK_GRAPH", [
+						{ data: disk_read_history, color: "#ff9800" },
+						{ data: disk_write_history, color: "#9c27b0" }
+					]);
+					document.getElementById("DISK_READ_TEXT").textContent = format_rate(data.disk.read_per_sec);
+					document.getElementById("DISK_WRITE_TEXT").textContent = format_rate(data.disk.write_per_sec);
+				}
 			}
 			if (data.network) {
 				net_rx_history.push(data.network.rx_per_sec);
@@ -906,6 +931,8 @@
 		let cpu_history = [];
 		let net_rx_history = [];
 		let net_tx_history = [];
+		let disk_read_history = [];
+		let disk_write_history = [];
 
 		//同期ゲージのフルスケール(±このmsで端まで振れる)
 		const SYNC_SCALE_MS = 250;
