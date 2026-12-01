@@ -190,6 +190,14 @@ public class YtDlp {
 		return download_impl(url, out_dir, file_name, subtitle_language_list, listener);
 	}
 
+	//ダウンロード用フォーマット。再生時のデコードを軽くするためH.264・1080pまでを
+	//優先する。フレームレートは30fpsまでで、60fpsの動画は30fps版を選んで落とす
+	//(30fps以下の動画はそのまま。fpsが不明なフォーマットも候補に残す。
+	//30fps版が無い動画は、最後の候補で元のフレームレートのまま落とす)
+	public static String download_format() {
+		return "bv*[vcodec^=avc1][height<=1080][fps<=?30]+ba*/bv*[height<=1080][fps<=?30]+ba*/bv*[vcodec^=avc1][height<=1080]+ba*/bv*[height<=1080]+ba*/bv*+ba*";
+	}
+
 	private static boolean download_impl(URI url, File out_dir, String file_name, List<String> subtitle_language_list, ProgressListener listener) throws Exception {
 		String sub_langs;
 		if (subtitle_language_list == null || subtitle_language_list.size() == 0) {
@@ -206,8 +214,7 @@ public class YtDlp {
 		}
 
 		List<String> command_list = make_command(
-			//再生時のデコードを軽くするため、H.264・1080pまでを優先する(無ければ次の候補へ)
-			"-f", "bv*[vcodec^=avc1][height<=1080]+ba*/bv*[height<=1080]+ba*/bv*+ba*",
+			"-f", download_format(),
 			"--audio-multistreams",
 			"--merge-output-format", "mkv",
 			"--write-subs",
