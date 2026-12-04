@@ -570,6 +570,7 @@
 						<DIV><SPAN CLASS="FPS_VALUE" ID="FPS_VALUE">-</SPAN> fps</DIV>
 						<DIV>コーデック: <SPAN ID="VIDEO_CODEC">-</SPAN></DIV>
 						<DIV>動画のフレームレート: <SPAN ID="VIDEO_FPS">-</SPAN></DIV>
+						<DIV>フレーム: <SPAN ID="FRAME_AGE">-</SPAN></DIV>
 					</FIELDSET>
 				</DIV>
 			</DIV>
@@ -877,7 +878,9 @@
 				set_sync_gauge("DISPLAY", data.sync.display, base_ns);
 				set_sync_gauge("AUDIO", data.sync.audio, base_ns);
 				if (data.sync.display && data.sync.display.frame_age_ms != null) {
-					document.getElementById("SYNC_DISPLAY").textContent += " フレーム" + data.sync.display.frame_age_ms + "ms前";
+					document.getElementById("FRAME_AGE").textContent = data.sync.display.frame_age_ms + "ms前";
+				} else {
+					document.getElementById("FRAME_AGE").textContent = "-";
 				}
 			}
 			if (data.cpu_total != null) {
