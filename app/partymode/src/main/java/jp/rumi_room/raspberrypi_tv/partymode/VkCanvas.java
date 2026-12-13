@@ -56,6 +56,7 @@ public class VkCanvas {
 	private MethodHandle vk_create_instance;
 	private MethodHandle vk_enumerate_physical_device;
 	private MethodHandle vk_get_physical_device_properties;
+	private MethodHandle vk_get_physical_device_format_properties;
 	private MethodHandle vk_get_physical_device_queue_family_properties;
 	private MethodHandle vk_get_physical_device_memory_properties;
 	private MethodHandle vk_create_device;
@@ -693,6 +694,16 @@ public class VkCanvas {
 		return set;
 	}
 
+	private void check_format(int format, int wanted_feature, String format_name) throws IOException {
+		MemorySegment format_prop = arena.allocate(12, 8);//VkFormatProperties
+		call_void(vk_get_physical_device_format_properties, physical_device, format, format_prop);
+		int optimal_feature = get_i32(format_prop, 4);//optimalTilingFeatures
+		if ((optimal_feature & wanted_feature) != wanted_feature) {
+			throw new IOException("Vulkanの" + format_name + "に必要機能が無い: 0x"
+				+ Integer.toHexString(optimal_feature));
+		}
+	}
+
 	private void init_device() throws IOException {
 		MemorySegment app_name = arena.allocateFrom("partymode");
 		MemorySegment app_info = struct(48, 0);//VK_STRUCTURE_TYPE_APPLICATION_INFO
@@ -752,6 +763,23 @@ public class VkCanvas {
 		}
 		this.physical_device = physical;
 		System.err.println("vk: device " + device_name);
+
+		//使うフォーマットとpush constantサイズがこのデバイスで使えるか先に確かめる。
+		//対応していない使い方をするとドライバによってはエラーでなくsegfaultする
+		MemorySegment prop = arena.allocate(824, 8);//VkPhysicalDeviceProperties
+		call_void(vk_get_physical_device_properties, physical, prop);
+		int max_push_constant_size = get_i32(prop, 324);//limits.maxPushConstantsSize
+		if (max_push_constant_size < 48) {
+			throw new IOException("Vulkanのpush constant上限が不足している: " + max_push_constant_size);
+		}
+		check_format(FORMAT_BGRA8,
+			0x1 | 0x1000 | 0x80 | 0x100 | 0x4000 | 0x8000,
+			//SAMPLED_IMAGE | SAMPLED_IMAGE_FILTER_LINEAR | COLOR_ATTACHMENT |
+			//COLOR_ATTACHMENT_BLEND | TRANSFER_SRC | TRANSFER_DST
+			"B8G8R8A8_UNORM");
+		check_format(FORMAT_R8,
+			0x1 | 0x8000,//SAMPLED_IMAGE | TRANSFER_DST
+			"R8_UNORM");
 
 		call_void(vk_get_physical_device_queue_family_properties, physical, count, MemorySegment.NULL);
 		int family_count = get_i32(count, 0);
@@ -1083,6 +1111,8 @@ public class VkCanvas {
 		vk_create_instance = downcall(lookup, "vkCreateInstance", i, a, a, a);
 		vk_enumerate_physical_device = downcall(lookup, "vkEnumeratePhysicalDevices", i, a, a, a);
 		vk_get_physical_device_properties = downcall(lookup, "vkGetPhysicalDeviceProperties", null, a, a);
+		vk_get_physical_device_format_properties =
+			downcall(lookup, "vkGetPhysicalDeviceFormatProperties", null, a, i, a);
 		vk_get_physical_device_queue_family_properties =
 			downcall(lookup, "vkGetPhysicalDeviceQueueFamilyProperties", null, a, a, a);
 		vk_get_physical_device_memory_properties =
