@@ -32,10 +32,11 @@
 #endif
 
 #include "backend.h"
+#include "vk_render.h"
 #include "xdg-shell-protocol.h"
 
 //rtv-displayのバージョン(--versionで標準出力へ出す。coreの「これについて」画面が読む)
-#define RTV_DISPLAY_VERSION "1.0"
+#define RTV_DISPLAY_VERSION "1.1"
 
 #define BACKGROUND_COLOR 0xFFDCDCDC
 #define WINDOW_WIDTH_FRACTION 2
@@ -209,8 +210,8 @@ struct server {
 	int split_valid;
 	int64_t split_z;
 	uint64_t split_seq;
-	//上位キャンバスへ描画中（プリマルチプライド合成にする）なら1
-	int premul;
+	//Vulkan合成レンダラ（初回描画時に生成）
+	struct vk_renderer *vk;
 #ifdef HAVE_TEXT
 	//テキスト描画用フォント（UDEV Gothic）。初回利用時に読み込む。
 	FT_Library ft_library;
