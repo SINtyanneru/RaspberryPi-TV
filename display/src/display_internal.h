@@ -36,7 +36,7 @@
 #include "xdg-shell-protocol.h"
 
 //rtv-displayのバージョン(--versionで標準出力へ出す。coreの「これについて」画面が読む)
-#define RTV_DISPLAY_VERSION "1.1"
+#define RTV_DISPLAY_VERSION "1.2"
 
 #define BACKGROUND_COLOR 0xFFDCDCDC
 #define WINDOW_WIDTH_FRACTION 2

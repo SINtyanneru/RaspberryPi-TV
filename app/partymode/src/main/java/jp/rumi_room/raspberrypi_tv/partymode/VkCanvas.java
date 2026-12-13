@@ -6,6 +6,8 @@ import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferByte;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.lang.foreign.Arena;
 import java.lang.foreign.FunctionDescriptor;
 import java.lang.foreign.Linker;
@@ -203,6 +205,28 @@ public class VkCanvas {
 
 	public String get_device_name() {
 		return device_name;
+	}
+
+	//設定ファイル($RTV_BASE_DIR/config.txt、無ければホーム)のGPU_DEVICEを読む。
+	//coreの設定画面が書き、display・partymodeが読む。無ければ"AUTO"
+	static String read_gpu_device_setting() {
+		String base_dir = System.getenv("RTV_BASE_DIR");
+		if (base_dir == null || base_dir.isEmpty()) {
+			base_dir = System.getProperty("user.home");
+		}
+		try {
+			for (String line : Files.readAllLines(Path.of(base_dir, "config.txt"))) {
+				if (line.startsWith("GPU_DEVICE=")) {
+					String value = line.substring("GPU_DEVICE=".length()).trim();
+					if (value.isEmpty() == false) {
+						return value;
+					}
+				}
+			}
+		} catch (IOException ex) {
+			//設定ファイルが無ければ自動選択
+		}
+		return "AUTO";
 	}
 
 	//フレーム開始。clear_argbで全面を初期化する
@@ -688,23 +712,46 @@ public class VkCanvas {
 		}
 		MemorySegment device_list = arena.allocate(8L * device_count, 8);
 		check(call(vk_enumerate_physical_device, instance, count, device_list), "vkEnumeratePhysicalDevices");
-		//displayと同じくGPUを優先し、無ければ先頭(ソフトウェア実装等)を使う
-		MemorySegment physical = get_ptr(device_list, 0);
-		for (int i = 0; i < device_count; i++) {
-			MemorySegment candidate = get_ptr(device_list, 8L * i);
-			MemorySegment prop = arena.allocate(824, 8);//VkPhysicalDeviceProperties
-			call_void(vk_get_physical_device_properties, candidate, prop);
-			int type = get_i32(prop, 16);
-			if (type == 2 || type == 1) {//DISCRETE_GPU / INTEGRATED_GPU
-				physical = candidate;
-				device_name = prop.asSlice(20, 256).getString(0);
-				break;
+		//設定で指定されたデバイスがあればそれを使い、無ければ自動選択
+		//(displayと同じくGPUを優先し、無ければ先頭のソフトウェア実装等)へ
+		//フォールバックする
+		String setting_name = read_gpu_device_setting();
+		MemorySegment physical = null;
+		if (setting_name.equals("AUTO") == false) {
+			for (int i = 0; i < device_count; i++) {
+				MemorySegment candidate = get_ptr(device_list, 8L * i);
+				MemorySegment prop = arena.allocate(824, 8);//VkPhysicalDeviceProperties
+				call_void(vk_get_physical_device_properties, candidate, prop);
+				String name = prop.asSlice(20, 256).getString(0);
+				if (name.equals(setting_name)) {
+					physical = candidate;
+					device_name = name;
+					break;
+				}
 			}
-			if (i == 0) {
-				device_name = prop.asSlice(20, 256).getString(0);
+			if (physical == null) {
+				System.err.println("vk: 設定のGPU " + setting_name + " が見つからないので自動選択します");
+			}
+		}
+		if (physical == null) {
+			physical = get_ptr(device_list, 0);
+			for (int i = 0; i < device_count; i++) {
+				MemorySegment candidate = get_ptr(device_list, 8L * i);
+				MemorySegment prop = arena.allocate(824, 8);//VkPhysicalDeviceProperties
+				call_void(vk_get_physical_device_properties, candidate, prop);
+				int type = get_i32(prop, 16);
+				if (type == 2 || type == 1) {//DISCRETE_GPU / INTEGRATED_GPU
+					physical = candidate;
+					device_name = prop.asSlice(20, 256).getString(0);
+					break;
+				}
+				if (i == 0) {
+					device_name = prop.asSlice(20, 256).getString(0);
+				}
 			}
 		}
 		this.physical_device = physical;
+		System.err.println("vk: device " + device_name);
 
 		call_void(vk_get_physical_device_queue_family_properties, physical, count, MemorySegment.NULL);
 		int family_count = get_i32(count, 0);

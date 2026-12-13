@@ -14,6 +14,7 @@ mod hdmi_cec;
 mod http_server;
 mod logger;
 mod qr;
+mod setting;
 mod rsdf;
 mod sha1;
 mod sync_slot;
@@ -133,6 +134,9 @@ fn start(dev: bool, base_dir: PathBuf) {
 			Err(e) => logger::print_error("HTTP Server Start Error", &e),
 		});
 	}
+
+	//display子プロセスが設定ファイルを読めるよう基準ディレクトリを環境変数で渡す
+	std::env::set_var("RTV_BASE_DIR", &base_dir);
 
 	//Display
 	let display = Arc::new(Mutex::new(Display::new(&[DISPLAY_PATH, "--backend", if dev { "window" } else { "drm" }])));

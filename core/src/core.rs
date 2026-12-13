@@ -13,6 +13,7 @@ use crate::display::{Display, DisplayObject};
 use crate::hdmi_cec::{self, HdmiCec};
 use crate::http_server::HttpServer;
 use crate::logger::{self};
+use crate::setting;
 use crate::system_info;
 use crate::update_screen;
 
@@ -50,6 +51,7 @@ enum TopAction {
 	Shutdown,
 	Reboot,
 	OpenInfo,
+	OpenGpuSetting,
 	Update,
 	RunApp(String),
 }
@@ -66,6 +68,39 @@ struct TopMenuCategory {
 	id: String,
 	name: String,
 	item_list: Vec<TopMenuItem>,
+}
+
+//トップメニューのカテゴリ一覧。設定は一番左に置く
+fn build_topmenu_category_list(app_list: &[crate::app::AppInfo]) -> Vec<TopMenuCategory> {
+	let mut category_list = vec![
+		TopMenuCategory {
+			id: "SETTING".to_string(),
+			name: "設定".to_string(),
+			item_list: vec![
+				TopMenuItem { id: "GPU".to_string(), name: "使用GPU".to_string(), action: Some(TopAction::OpenGpuSetting) },
+				TopMenuItem { id: "WHAT".to_string(), name: "これについて".to_string(), action: Some(TopAction::OpenInfo) },
+				TopMenuItem { id: "UPDATE".to_string(), name: "アップデート".to_string(), action: Some(TopAction::Update) },
+			],
+		},
+		TopMenuCategory {
+			id: "POWER".to_string(),
+			name: "電源".to_string(),
+			item_list: vec![
+				TopMenuItem { id: "EXIT_CORE".to_string(), name: "ラズパイTVを終了".to_string(), action: Some(TopAction::ExitCore) },
+				TopMenuItem { id: "SHUTDOWN".to_string(), name: "シャットダウン".to_string(), action: Some(TopAction::Shutdown) },
+				TopMenuItem { id: "REBOOT".to_string(), name: "再起動".to_string(), action: Some(TopAction::Reboot) },
+			],
+		},
+		TopMenuCategory { id: "APP".to_string(), name: "アプリ".to_string(), item_list: Vec::new() },
+	];
+	for app in app_list {
+		category_list[2].item_list.push(TopMenuItem {
+			id: format!("APP-{}", app.id),
+			name: app.name.clone(),
+			action: Some(TopAction::RunApp(app.id.clone())),
+		});
+	}
+	category_list
 }
 
 pub struct Core {
@@ -125,6 +160,19 @@ pub struct Core {
 	//情報パネル
 	info_open: bool,
 	info_object_list: Vec<DisplayObject>,
+
+	//GPU選択パネル
+	gpu_open: bool,
+	gpu_object_list: Vec<DisplayObject>,
+	gpu_cursor: Option<DisplayObject>,
+	gpu_choice_list: Vec<String>,
+	gpu_select: usize,
+	gpu_panel_x: i64,
+	gpu_panel_y: i64,
+	gpu_panel_width: i64,
+	gpu_line_height: i64,
+	gpu_text_size: i64,
+	gpu_list_top_y: i64,
 
 	runing_app: bool,
 }
@@ -190,6 +238,17 @@ impl Core {
 			menu_url_qr_size: 0,
 			info_open: false,
 			info_object_list: Vec::new(),
+			gpu_open: false,
+			gpu_object_list: Vec::new(),
+			gpu_cursor: None,
+			gpu_choice_list: Vec::new(),
+			gpu_select: 0,
+			gpu_panel_x: 0,
+			gpu_panel_y: 0,
+			gpu_panel_width: 0,
+			gpu_line_height: 0,
+			gpu_text_size: 0,
+			gpu_list_top_y: 0,
 			runing_app: false,
 		}
 	}
@@ -238,33 +297,7 @@ impl Core {
 		self.add_menu_item("終了")?;
 
 		//トップメニュー初期化
-		self.topmenu_category_list = vec![
-			TopMenuCategory {
-				id: "POWER".to_string(),
-				name: "電源".to_string(),
-				item_list: vec![
-					TopMenuItem { id: "EXIT_CORE".to_string(), name: "ラズパイTVを終了".to_string(), action: Some(TopAction::ExitCore) },
-					TopMenuItem { id: "SHUTDOWN".to_string(), name: "シャットダウン".to_string(), action: Some(TopAction::Shutdown) },
-					TopMenuItem { id: "REBOOT".to_string(), name: "再起動".to_string(), action: Some(TopAction::Reboot) },
-				],
-			},
-			TopMenuCategory {
-				id: "SETTING".to_string(),
-				name: "設定".to_string(),
-				item_list: vec![
-					TopMenuItem { id: "WHAT".to_string(), name: "これについて".to_string(), action: Some(TopAction::OpenInfo) },
-					TopMenuItem { id: "UPDATE".to_string(), name: "アップデート".to_string(), action: Some(TopAction::Update) },
-				],
-			},
-			TopMenuCategory { id: "APP".to_string(), name: "アプリ".to_string(), item_list: Vec::new() },
-		];
-		for app in self.app_manager.get_list() {
-			self.topmenu_category_list[2].item_list.push(TopMenuItem {
-				id: format!("APP-{}", app.id),
-				name: app.name.clone(),
-				action: Some(TopAction::RunApp(app.id.clone())),
-			});
-		}
+		self.topmenu_category_list = build_topmenu_category_list(self.app_manager.get_list());
 		self.init_topmenu_objects()?;
 
 		//メインループ
@@ -456,6 +489,104 @@ impl Core {
 		}
 		self.info_object_list.clear();
 		self.info_open = false;
+		Ok(())
+	}
+
+	//「使用GPU」の選択パネルを開く。先頭は自動、続いてVulkanデバイス一覧
+	fn open_gpu_setting(&mut self) -> io::Result<()> {
+		if self.gpu_open {
+			return Ok(());
+		}
+		let saved = setting::read_gpu_device(&self.base_dir);
+		let device_list = setting::list_gpu_device();
+		self.gpu_choice_list = vec![setting::GPU_AUTO.to_string()];
+		let mut label_list = vec!["自動(GPU優先)".to_string()];
+		for device in &device_list {
+			self.gpu_choice_list.push(device.name.clone());
+			label_list.push(format!("{} ({})", device.name, device.type_label()));
+		}
+		self.gpu_select = self.gpu_choice_list.iter().position(|choice| *choice == saved).unwrap_or(0);
+
+		let display_width = self.display_width()?;
+		let display_height = self.display_height()?;
+		let title_size = display_height * 54 / 1080;
+		let text_size = display_height * 34 / 1080;
+		let hint_size = display_height * 28 / 1080;
+		let line_height = text_size + display_height * 26 / 1080;
+		let padding = display_height * 44 / 1080;
+		let panel_width = display_width * 4 / 5;
+		let panel_height = padding * 2 + title_size + line_height + (label_list.len() as i64) * line_height + hint_size;
+		let panel_x = (display_width - panel_width) / 2;
+		let panel_y = (display_height - panel_height) / 2;
+		self.gpu_panel_x = panel_x;
+		self.gpu_panel_y = panel_y;
+		self.gpu_panel_width = panel_width;
+		self.gpu_line_height = line_height;
+		self.gpu_text_size = text_size;
+
+		let back = DisplayObject::rect(panel_x, panel_y, panel_width, panel_height, 0xFF, 0xFF, 0xFF, 0xE0);
+		back.set_z(INFO_Z);
+		self.gpu_object_list.push(self.create(back)?);
+
+		let cursor = DisplayObject::rect(0, 0, 0, 0, 0x30, 0x90, 0xFF, 0x80);
+		cursor.set_z(INFO_Z);
+		self.gpu_cursor = Some(self.create(cursor)?);
+
+		let text_x = panel_x + padding;
+		let mut y = panel_y + padding;
+		let title = DisplayObject::text(text_x, y, title_size, "使用GPU", 0x00, 0x00, 0x00, 0xFF);
+		title.set_z(INFO_Z);
+		self.gpu_object_list.push(self.create(title)?);
+		y += title_size + (line_height - text_size);
+		self.gpu_list_top_y = y;
+
+		for (i, label) in label_list.iter().enumerate() {
+			let mark = if self.gpu_choice_list[i] == saved { "● " } else { "○ " };
+			let text = DisplayObject::text(text_x, y, text_size, &format!("{}{}", mark, label), 0x00, 0x00, 0x00, 0xFF);
+			text.set_z(INFO_Z);
+			self.gpu_object_list.push(self.create(text)?);
+			y += line_height;
+		}
+
+		let hint = DisplayObject::text(text_x, y, hint_size, "上下で選び、決定で保存(反映は再起動後)。戻るキーで閉じます", 0x66, 0x66, 0x66, 0xFF);
+		hint.set_z(INFO_Z);
+		self.gpu_object_list.push(self.create(hint)?);
+
+		self.gpu_open = true;
+		self.layout_gpu_cursor()
+	}
+
+	fn layout_gpu_cursor(&mut self) -> io::Result<()> {
+		if let Some(cursor) = &self.gpu_cursor {
+			let cursor = cursor.clone();
+			let y = self.gpu_list_top_y + (self.gpu_select as i64) * self.gpu_line_height - 8;
+			cursor.set_geometry(self.gpu_panel_x + 16, y, self.gpu_panel_width - 32, Some(self.gpu_text_size + 16));
+			cursor.set_color(0x30, 0x90, 0xFF, 0x80);
+			cursor.update()?;
+		}
+		Ok(())
+	}
+
+	//選択を保存してパネルを閉じる。display・partymodeは次回起動時に読む
+	fn save_gpu_setting(&mut self) -> io::Result<()> {
+		let choice = self.gpu_choice_list[self.gpu_select].clone();
+		if let Err(e) = setting::write_value(&self.base_dir, "GPU_DEVICE", &choice) {
+			logger::print_error("GPU設定の保存", &e);
+		} else {
+			println!("使用GPUを保存: {}(反映は再起動後)", choice);
+		}
+		self.close_gpu_setting()
+	}
+
+	fn close_gpu_setting(&mut self) -> io::Result<()> {
+		for object in &self.gpu_object_list {
+			object.delete()?;
+		}
+		self.gpu_object_list.clear();
+		if let Some(cursor) = self.gpu_cursor.take() {
+			cursor.delete()?;
+		}
+		self.gpu_open = false;
 		Ok(())
 	}
 
@@ -821,6 +952,11 @@ impl Core {
 					logger::print_error("open_info", &e);
 				}
 			}
+			TopAction::OpenGpuSetting => {
+				if let Err(e) = self.open_gpu_setting() {
+					logger::print_error("open_gpu_setting", &e);
+				}
+			}
 			TopAction::Update => self.exit_to_console(),
 			TopAction::RunApp(app_id) => {
 				let _ = self.hide_topmenu();
@@ -861,6 +997,28 @@ impl Core {
 		//情報パネル表示中は、どのキーでも閉じる(キーは消費する)
 		if self.info_open {
 			let _ = self.close_info();
+			return Ok(());
+		}
+
+		//GPU選択パネル表示中は上下・決定・戻るだけを受ける
+		if self.gpu_open {
+			match keycode {
+				hdmi_cec::KEY_UP => {
+					if self.gpu_select > 0 {
+						self.gpu_select -= 1;
+						self.layout_gpu_cursor()?;
+					}
+				}
+				hdmi_cec::KEY_DOWN => {
+					if self.gpu_select + 1 < self.gpu_choice_list.len() {
+						self.gpu_select += 1;
+						self.layout_gpu_cursor()?;
+					}
+				}
+				hdmi_cec::KEY_SELECT => self.save_gpu_setting()?,
+				hdmi_cec::KEY_BLUE | hdmi_cec::KEY_EXIT | hdmi_cec::KEY_BACKWARD => self.close_gpu_setting()?,
+				_ => {}
+			}
 			return Ok(());
 		}
 
@@ -1019,4 +1177,18 @@ fn text_width(text: &str, size: i64) -> i64 {
 		}
 	}
 	width
+}
+
+#[cfg(test)]
+mod test {
+	use super::*;
+
+	#[test]
+	fn トップメニューの一番左は設定で使用gpuがある() {
+		let category_list = build_topmenu_category_list(&[]);
+		assert_eq!(category_list[0].name, "設定");
+		assert_eq!(category_list[0].item_list[0].name, "使用GPU");
+		assert_eq!(category_list[1].name, "電源");
+		assert_eq!(category_list[2].name, "アプリ");
+	}
 }

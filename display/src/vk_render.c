@@ -316,6 +316,43 @@ static VkPipeline create_pipeline(struct vk_renderer *renderer, VkShaderModule v
 	return pipeline;
 }
 
+//設定ファイル($RTV_BASE_DIR/config.txt、無ければ$HOME/config.txt)の
+//GPU_DEVICEを読む。coreの設定画面が書き、display・partymodeが読む。
+//見つからなければ空文字(=自動選択)を返す
+static void read_gpu_device_setting(char *out, size_t out_size) {
+	out[0] = '\0';
+	const char *base_dir = getenv("RTV_BASE_DIR");
+	if (base_dir == NULL || base_dir[0] == '\0') {
+		base_dir = getenv("HOME");
+	}
+	if (base_dir == NULL || base_dir[0] == '\0') {
+		return;
+	}
+	char path[1024];
+	snprintf(path, sizeof(path), "%s/config.txt", base_dir);
+	FILE *fp = fopen(path, "r");
+	if (fp == NULL) {
+		return;
+	}
+	char line[512];
+	while (fgets(line, sizeof(line), fp) != NULL) {
+		if (strncmp(line, "GPU_DEVICE=", 11) == 0) {
+			const char *value = line + 11;
+			size_t len = strlen(value);
+			while (len > 0 && (value[len - 1] == '\n' || value[len - 1] == '\r' || value[len - 1] == ' ')) {
+				len--;
+			}
+			if (len >= out_size) {
+				len = out_size - 1;
+			}
+			memcpy(out, value, len);
+			out[len] = '\0';
+			break;
+		}
+	}
+	fclose(fp);
+}
+
 struct vk_renderer *vk_renderer_create(void) {
 	struct vk_renderer *renderer = calloc(1, sizeof(*renderer));
 	if (renderer == NULL) {
@@ -344,15 +381,34 @@ struct vk_renderer *vk_renderer_create(void) {
 	}
 	VkPhysicalDevice *device_list = malloc(sizeof(VkPhysicalDevice) * device_count);
 	vkEnumeratePhysicalDevices(renderer->instance, &device_count, device_list);
-	//実GPUを優先し、無ければソフトウェア実装（lavapipe等）を使う
-	renderer->physical = device_list[0];
-	for (uint32_t i = 0; i < device_count; i++) {
-		VkPhysicalDeviceProperties prop;
-		vkGetPhysicalDeviceProperties(device_list[i], &prop);
-		if (prop.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-				prop.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
-			renderer->physical = device_list[i];
-			break;
+	//設定で指定されたデバイスがあればそれを使い、無ければ自動選択
+	//(実GPUを優先し、無ければソフトウェア実装lavapipe等)へフォールバックする
+	char setting_name[VK_MAX_PHYSICAL_DEVICE_NAME_SIZE];
+	read_gpu_device_setting(setting_name, sizeof(setting_name));
+	renderer->physical = VK_NULL_HANDLE;
+	if (setting_name[0] != '\0' && strcmp(setting_name, "AUTO") != 0) {
+		for (uint32_t i = 0; i < device_count; i++) {
+			VkPhysicalDeviceProperties prop;
+			vkGetPhysicalDeviceProperties(device_list[i], &prop);
+			if (strcmp(prop.deviceName, setting_name) == 0) {
+				renderer->physical = device_list[i];
+				break;
+			}
+		}
+		if (renderer->physical == VK_NULL_HANDLE) {
+			fprintf(stderr, "vk: 設定のGPU %s が見つからないので自動選択します\n", setting_name);
+		}
+	}
+	if (renderer->physical == VK_NULL_HANDLE) {
+		renderer->physical = device_list[0];
+		for (uint32_t i = 0; i < device_count; i++) {
+			VkPhysicalDeviceProperties prop;
+			vkGetPhysicalDeviceProperties(device_list[i], &prop);
+			if (prop.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+					prop.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+				renderer->physical = device_list[i];
+				break;
+			}
 		}
 	}
 	free(device_list);
