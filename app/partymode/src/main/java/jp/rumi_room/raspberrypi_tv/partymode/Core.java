@@ -160,9 +160,7 @@ public class Core {
 
 	//Indicateを全透明にして消す
 	private static synchronized void clear_indicate() {
-		Indicate.get_g().setComposite(AlphaComposite.getInstance(AlphaComposite.SRC));
-		Indicate.get_g().setColor(new Color(0, 0, 0, 0));
-		Indicate.get_g().fillRect(0, 0, Main.indicate_width, Main.indicate_height);
+		Indicate.begin(0x00000000);
 		Indicate.redraw();
 	}
 
@@ -171,17 +169,12 @@ public class Core {
 		indicate_error_text = text;
 		indicate_error_until = System.currentTimeMillis() + 5000;
 
-		Graphics2D g = Indicate.get_g();
-		g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC));
-		g.setColor(new Color(0, 0, 0, 0));
-		g.fillRect(0, 0, Main.indicate_width, Main.indicate_height);
-		g.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER));
-		g.setColor(new Color(60, 0, 0, 160));
-		g.fillRect(0, 0, Main.indicate_width, Main.indicate_height);
-		g.setFont(font.deriveFont(32.0f));
-		g.setColor(new Color(255, 150, 150));
-		FontMetrics metrics = g.getFontMetrics();
-		g.drawString(text, 20, (Main.indicate_height - metrics.getHeight()) / 2 + metrics.getAscent());
+		Indicate.begin(0x00000000);
+		Indicate.fill_rect(0, 0, Main.indicate_width, Main.indicate_height, 0xA03C0000);
+		Font error_font = font.deriveFont(32.0f);
+		FontMetrics metrics = Indicate.font_metrics(error_font);
+		Indicate.draw_text(text, error_font, 20,
+			(Main.indicate_height - metrics.getHeight()) / 2 + metrics.getAscent(), 0xFFFF9696);
 		Indicate.redraw();
 	}
 
@@ -207,26 +200,20 @@ public class Core {
 		PlayItem pi = item.get();
 		int percent = download_current_percent;
 
-		Indicate.get_g().setComposite(AlphaComposite.getInstance(AlphaComposite.SRC));
-		Indicate.get_g().setColor(new Color(0, 0, 0, 0));
-		Indicate.get_g().fillRect(0, 0, Main.indicate_width, Main.indicate_height);
-
-		Indicate.get_g().setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER));
-		Indicate.get_g().setColor(new Color(0, 0, 0, 128));
-		Indicate.get_g().fillRect(0, 0, Main.indicate_width, Main.indicate_height);
+		Indicate.begin(0x00000000);
+		Indicate.fill_rect(0, 0, Main.indicate_width, Main.indicate_height, 0x80000000);
 
 		//サムネ
 		BufferedImage thumbnail = pi.get_thumbnail();
 		int thumb_height = Main.indicate_height;
 		int thumb_width = pi.get_thumbnail().getWidth() * thumb_height / pi.get_thumbnail().getHeight();
-		Indicate.get_g().setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-		Indicate.get_g().drawImage(thumbnail, 0, 0, thumb_width, thumb_height, null);
+		Indicate.draw_image(thumbnail, 0, 0, thumb_width, thumb_height);
 
 		//進捗(二段:上がステップの区切り、下がそのステップ内の進捗)
 		int step = download_current_step;
 		int step_count = download_current_step_count;
-		Indicate.get_g().setFont(font.deriveFont(32.0f));
-		FontMetrics metrics = Indicate.get_g().getFontMetrics();
+		Font font32 = font.deriveFont(32.0f);
+		FontMetrics metrics = Indicate.font_metrics(font32);
 		int text_slot = metrics.stringWidth("100%") + 10;
 
 		int bar_height = 20;
@@ -247,60 +234,50 @@ public class Core {
 		for (int s = 1; s <= step_count; s++) {
 			int cell_x = bar_x + (s - 1) * (cell_width + cell_gap);
 			if (s <= step) {
-				Indicate.get_g().setColor(Color.GREEN);
+				Indicate.fill_rect(cell_x, overall_bar_y, cell_width, step_bar_height, 0xFF00FF00);
 			} else {
-				Indicate.get_g().setColor(Color.WHITE);
+				Indicate.fill_rect(cell_x, overall_bar_y, cell_width, step_bar_height, 0xFFFFFFFF);
 			}
-			Indicate.get_g().fillRect(cell_x, overall_bar_y, cell_width, step_bar_height);
 		}
-		Indicate.get_g().setColor(Color.WHITE);
 		int fraction_y = overall_bar_y + (step_bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
-		Indicate.get_g().drawString(fraction_text, bar_x + cell_area_width + 10, fraction_y);
-		Indicate.get_g().setFont(font.deriveFont(32.0f));
+		Indicate.draw_text(fraction_text, font32, bar_x + cell_area_width + 10, fraction_y, 0xFFFFFFFF);
 
 		//ステップ内バー
-		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().fillRect(bar_x, bar_y, bar_width, bar_height);
-		Indicate.get_g().setColor(Color.GREEN);
-		Indicate.get_g().fillRect(bar_x, bar_y, bar_width * percent / 100, bar_height);
+		Indicate.fill_rect(bar_x, bar_y, bar_width, bar_height, 0xFFFFFFFF);
+		Indicate.fill_rect(bar_x, bar_y, bar_width * percent / 100, bar_height, 0xFF00FF00);
 		int text_y = bar_y + (bar_height - metrics.getHeight()) / 2 + metrics.getAscent();
-		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().drawString(percent + "%", text_x, text_y);
+		Indicate.draw_text(percent + "%", font32, text_x, text_y, 0xFFFFFFFF);
 
 		//タイトル
 		String title_text = "Youtube - " + pi.get_title();
 		int title_x = thumb_width + 10;
 		int title_limit = Main.indicate_width - title_x - 10;
-		Indicate.get_g().setColor(Color.WHITE);
-		Indicate.get_g().setFont(font.deriveFont(48.0f));
-		FontMetrics title_metrics = Indicate.get_g().getFontMetrics();
+		Font font48 = font.deriveFont(48.0f);
+		FontMetrics title_metrics = Indicate.font_metrics(font48);
 		int title_y = title_metrics.getAscent();
 		int title_width = title_metrics.stringWidth(title_text);
 		if (title_width > title_limit) {
 			int cycle = title_width + 50;
 			int offset = download_title_scroll % cycle;
-			Shape original_clip = Indicate.get_g().getClip();
-			Indicate.get_g().setClip(title_x, 0, title_limit, Main.indicate_height);
-			Indicate.get_g().drawString(title_text, title_x - offset, title_y);
-			Indicate.get_g().drawString(title_text, title_x - offset + cycle, title_y);
-			Indicate.get_g().setClip(original_clip);
+			Indicate.set_clip(title_x, 0, title_limit, Main.indicate_height);
+			Indicate.draw_text(title_text, font48, title_x - offset, title_y, 0xFFFFFFFF);
+			Indicate.draw_text(title_text, font48, title_x - offset + cycle, title_y, 0xFFFFFFFF);
+			Indicate.clear_clip();
 		} else {
-			Indicate.get_g().drawString(title_text, title_x, title_y);
+			Indicate.draw_text(title_text, font48, title_x, title_y, 0xFFFFFFFF);
 		}
 
 		//追加した人のIP(左にIPから生成したアイコンを付け、テキストはその分右へずらす)
-		Indicate.get_g().setColor(new Color(200, 200, 200));
-		Indicate.get_g().setFont(font.deriveFont(32.0f));
-		FontMetrics adder_metrics = Indicate.get_g().getFontMetrics();
+		FontMetrics adder_metrics = Indicate.font_metrics(font32);
 		int adder_y = title_y + title_metrics.getHeight() + adder_metrics.getAscent();
 		int icon_size = adder_metrics.getHeight();
 		BufferedImage icon = Identicon.generate_icon(pi.get_adder());
-		Indicate.get_g().drawImage(icon, title_x, adder_y - adder_metrics.getAscent(), icon_size, icon_size, null);
-		Indicate.get_g().drawString(pi.get_adder().getHostAddress() + "が追加", title_x + icon_size + 8, adder_y);
+		Indicate.draw_image(icon, title_x, adder_y - adder_metrics.getAscent(), icon_size, icon_size);
+		Indicate.draw_text(pi.get_adder().getHostAddress() + "が追加", font32,
+			title_x + icon_size + 8, adder_y, 0xFFC8C8C8);
 
 		Indicate.redraw();
 	}
-
 	/**
 	 * プレイリストにイベントハンドラする
 	 */

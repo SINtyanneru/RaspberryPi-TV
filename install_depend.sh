@@ -9,6 +9,7 @@ sudo apt-get update
 sudo apt-get install -y \
 	clang gcc pkg-config \
 	libwayland-dev libwayland-bin \
+	libvulkan-dev mesa-vulkan-drivers \
 	libdrm-dev \
 	libfreetype-dev libfontconfig-dev \
 	libcec-dev libp8-platform-dev libudev-dev \

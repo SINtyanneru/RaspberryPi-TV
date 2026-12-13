@@ -48,16 +48,24 @@ else
 	echo "note: freetype2 not found; text objects are disabled" >&2
 fi
 
+#Vulkan（合成レンダラ。GPUが無い環境ではlavapipe等のソフトウェア実装で動く）
+VK_CFLAGS=""
+VK_LIBS="-lvulkan"
+if pkg-config --exists vulkan 2>/dev/null; then
+	VK_CFLAGS=$(pkg-config --cflags vulkan)
+	VK_LIBS=$(pkg-config --libs vulkan)
+fi
+
 SERVER_CFLAGS=$(pkg-config --cflags wayland-server wayland-client)
 SERVER_LIBS=$(pkg-config --libs wayland-server wayland-client)
 CLIENT_CFLAGS=$(pkg-config --cflags wayland-client)
 CLIENT_LIBS=$(pkg-config --libs wayland-client)
 
-$CC $CFLAGS $DRM_DEFINE $TEXT_DEFINE -I"$GEN" -Isrc $SERVER_CFLAGS $DRM_CFLAGS $TEXT_CFLAGS \
+$CC $CFLAGS $DRM_DEFINE $TEXT_DEFINE -I"$GEN" -Isrc $SERVER_CFLAGS $DRM_CFLAGS $TEXT_CFLAGS $VK_CFLAGS \
 	-o "$OUT/rtv-display" \
-	src/main.c src/render.c src/framebuffer.c src/protocol.c src/backend_headless.c src/backend_drm.c src/backend_window.c \
+	src/main.c src/render.c src/vk_render.c src/framebuffer.c src/protocol.c src/backend_headless.c src/backend_drm.c src/backend_window.c \
 	"$GEN/xdg-shell-protocol.c" \
-	$SERVER_LIBS $DRM_LIBS $TEXT_LIBS -lm
+	$SERVER_LIBS $DRM_LIBS $TEXT_LIBS $VK_LIBS -lm
 
 $CC $CFLAGS -I"$GEN" $CLIENT_CFLAGS \
 	-o "$OUT/rtv-test-client" \
