@@ -66,6 +66,14 @@ struct vk_renderer {
 	VkCommandBuffer command;
 	VkFence fence;
 	VkDescriptorPool descriptor_pool;
+	//単色描画のときにバインドする1x1ダミーテクスチャ。
+	//フラグメントシェーダーはサンプラーを静的に使うため、
+	//画像を使わない描画でもディスクリプタセットのバインドが必須。
+	//バインドしないとlavapipeでは動くがhasvk(ANV)でsegfaultする
+	VkImage dummy_image;
+	VkDeviceMemory dummy_memory;
+	VkImageView dummy_view;
+	VkDescriptorSet dummy_set;
 	struct vk_target target_list[TARGET_COUNT];
 	//描画中の状態
 	struct vk_target *current_target;
@@ -119,7 +127,11 @@ static int create_buffer(struct vk_renderer *renderer, VkDeviceSize size, VkBuff
 		vkDestroyBuffer(renderer->device, *buffer_out, NULL);
 		return 0;
 	}
-	vkBindBufferMemory(renderer->device, *buffer_out, *memory_out, 0);
+	if (vkBindBufferMemory(renderer->device, *buffer_out, *memory_out, 0) != VK_SUCCESS) {
+		vkDestroyBuffer(renderer->device, *buffer_out, NULL);
+		vkFreeMemory(renderer->device, *memory_out, NULL);
+		return 0;
+	}
 	return 1;
 }
 
@@ -162,7 +174,11 @@ static int create_image(struct vk_renderer *renderer, int width, int height, VkF
 		vkDestroyImage(renderer->device, *image_out, NULL);
 		return 0;
 	}
-	vkBindImageMemory(renderer->device, *image_out, *memory_out, 0);
+	if (vkBindImageMemory(renderer->device, *image_out, *memory_out, 0) != VK_SUCCESS) {
+		vkDestroyImage(renderer->device, *image_out, NULL);
+		vkFreeMemory(renderer->device, *memory_out, NULL);
+		return 0;
+	}
 	VkImageViewCreateInfo view_info;
 	memset(&view_info, 0, sizeof(view_info));
 	view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
@@ -417,6 +433,32 @@ struct vk_renderer *vk_renderer_create(void) {
 	snprintf(renderer->device_name, sizeof(renderer->device_name), "%s", prop.deviceName);
 	fprintf(stderr, "vk: device %s (type %d)\n", prop.deviceName, prop.deviceType);
 
+	//使うフォーマットとpush constantサイズがこのデバイスで使えるか先に確かめる。
+	//対応していない使い方をするとドライバによってはエラーでなくsegfaultする
+	if (prop.limits.maxPushConstantsSize < sizeof(struct vk_push)) {
+		fprintf(stderr, "vk: push constant上限 %u が不足しています\n", prop.limits.maxPushConstantsSize);
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	VkFormatProperties format_prop;
+	vkGetPhysicalDeviceFormatProperties(renderer->physical, COLOR_FORMAT, &format_prop);
+	VkFormatFeatureFlags color_wanted = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT |
+		VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+		VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+	if ((format_prop.optimalTilingFeatures & color_wanted) != color_wanted) {
+		fprintf(stderr, "vk: B8G8R8A8_UNORMの必要機能がありません (0x%x)\n", format_prop.optimalTilingFeatures);
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	vkGetPhysicalDeviceFormatProperties(renderer->physical, VK_FORMAT_R8_UNORM, &format_prop);
+	VkFormatFeatureFlags coverage_wanted = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT |
+		VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+	if ((format_prop.optimalTilingFeatures & coverage_wanted) != coverage_wanted) {
+		fprintf(stderr, "vk: R8_UNORMの必要機能がありません (0x%x)\n", format_prop.optimalTilingFeatures);
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+
 	uint32_t family_count = 0;
 	vkGetPhysicalDeviceQueueFamilyProperties(renderer->physical, &family_count, NULL);
 	VkQueueFamilyProperties *family_list = malloc(sizeof(VkQueueFamilyProperties) * family_count);
@@ -496,7 +538,11 @@ struct vk_renderer *vk_renderer_create(void) {
 	descriptor_layout_info.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
 	descriptor_layout_info.bindingCount = 1;
 	descriptor_layout_info.pBindings = &binding;
-	vkCreateDescriptorSetLayout(renderer->device, &descriptor_layout_info, NULL, &renderer->descriptor_layout);
+	if (vkCreateDescriptorSetLayout(renderer->device, &descriptor_layout_info, NULL, &renderer->descriptor_layout) != VK_SUCCESS) {
+		fprintf(stderr, "vk: descriptor set layout create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 
 	VkPushConstantRange push_range;
 	memset(&push_range, 0, sizeof(push_range));
@@ -510,11 +556,23 @@ struct vk_renderer *vk_renderer_create(void) {
 	pipeline_layout_info.pSetLayouts = &renderer->descriptor_layout;
 	pipeline_layout_info.pushConstantRangeCount = 1;
 	pipeline_layout_info.pPushConstantRanges = &push_range;
-	vkCreatePipelineLayout(renderer->device, &pipeline_layout_info, NULL, &renderer->pipeline_layout);
+	if (vkCreatePipelineLayout(renderer->device, &pipeline_layout_info, NULL, &renderer->pipeline_layout) != VK_SUCCESS) {
+		fprintf(stderr, "vk: pipeline layout create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 
 	VkShaderModule quad_vert = create_shader(renderer, vk_shader_composite_vert, sizeof(vk_shader_composite_vert));
 	VkShaderModule point_vert = create_shader(renderer, vk_shader_point_vert, sizeof(vk_shader_point_vert));
 	VkShaderModule frag = create_shader(renderer, vk_shader_composite_frag, sizeof(vk_shader_composite_frag));
+	if (quad_vert == VK_NULL_HANDLE || point_vert == VK_NULL_HANDLE || frag == VK_NULL_HANDLE) {
+		fprintf(stderr, "vk: shader module create failed\n");
+		vkDestroyShaderModule(renderer->device, quad_vert, NULL);
+		vkDestroyShaderModule(renderer->device, point_vert, NULL);
+		vkDestroyShaderModule(renderer->device, frag, NULL);
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 	renderer->quad_pipeline = create_pipeline(renderer, quad_vert, frag, 0);
 	renderer->point_pipeline = create_pipeline(renderer, point_vert, frag, 1);
 	vkDestroyShaderModule(renderer->device, quad_vert, NULL);
@@ -534,25 +592,41 @@ struct vk_renderer *vk_renderer_create(void) {
 	sampler_info.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 	sampler_info.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
 	sampler_info.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-	vkCreateSampler(renderer->device, &sampler_info, NULL, &renderer->sampler);
+	if (vkCreateSampler(renderer->device, &sampler_info, NULL, &renderer->sampler) != VK_SUCCESS) {
+		fprintf(stderr, "vk: sampler create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 
 	VkCommandPoolCreateInfo pool_info;
 	memset(&pool_info, 0, sizeof(pool_info));
 	pool_info.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
 	pool_info.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
 	pool_info.queueFamilyIndex = renderer->queue_family;
-	vkCreateCommandPool(renderer->device, &pool_info, NULL, &renderer->command_pool);
+	if (vkCreateCommandPool(renderer->device, &pool_info, NULL, &renderer->command_pool) != VK_SUCCESS) {
+		fprintf(stderr, "vk: command pool create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 	VkCommandBufferAllocateInfo command_info;
 	memset(&command_info, 0, sizeof(command_info));
 	command_info.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
 	command_info.commandPool = renderer->command_pool;
 	command_info.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
 	command_info.commandBufferCount = 1;
-	vkAllocateCommandBuffers(renderer->device, &command_info, &renderer->command);
+	if (vkAllocateCommandBuffers(renderer->device, &command_info, &renderer->command) != VK_SUCCESS) {
+		fprintf(stderr, "vk: command buffer allocate failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 	VkFenceCreateInfo fence_info;
 	memset(&fence_info, 0, sizeof(fence_info));
 	fence_info.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
-	vkCreateFence(renderer->device, &fence_info, NULL, &renderer->fence);
+	if (vkCreateFence(renderer->device, &fence_info, NULL, &renderer->fence) != VK_SUCCESS) {
+		fprintf(stderr, "vk: fence create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
 
 	VkDescriptorPoolSize pool_size;
 	memset(&pool_size, 0, sizeof(pool_size));
@@ -564,7 +638,50 @@ struct vk_renderer *vk_renderer_create(void) {
 	descriptor_pool_info.maxSets = 1024;
 	descriptor_pool_info.poolSizeCount = 1;
 	descriptor_pool_info.pPoolSizes = &pool_size;
-	vkCreateDescriptorPool(renderer->device, &descriptor_pool_info, NULL, &renderer->descriptor_pool);
+	if (vkCreateDescriptorPool(renderer->device, &descriptor_pool_info, NULL, &renderer->descriptor_pool) != VK_SUCCESS) {
+		fprintf(stderr, "vk: descriptor pool create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+
+	//ダミーテクスチャを作り、SHADER_READ_ONLYへ移しておく（中身は読まない）
+	if (create_image(renderer, 1, 1, COLOR_FORMAT,
+			VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+			&renderer->dummy_image, &renderer->dummy_memory, &renderer->dummy_view) == 0) {
+		fprintf(stderr, "vk: dummy texture create failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	VkCommandBufferBeginInfo dummy_begin;
+	memset(&dummy_begin, 0, sizeof(dummy_begin));
+	dummy_begin.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+	dummy_begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+	if (vkBeginCommandBuffer(renderer->command, &dummy_begin) != VK_SUCCESS) {
+		fprintf(stderr, "vk: dummy texture command begin failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	image_barrier(renderer, renderer->dummy_image,
+		VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+		0, VK_ACCESS_SHADER_READ_BIT,
+		VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+	if (vkEndCommandBuffer(renderer->command) != VK_SUCCESS) {
+		fprintf(stderr, "vk: dummy texture command end failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	VkSubmitInfo dummy_submit;
+	memset(&dummy_submit, 0, sizeof(dummy_submit));
+	dummy_submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
+	dummy_submit.commandBufferCount = 1;
+	dummy_submit.pCommandBuffers = &renderer->command;
+	if (vkQueueSubmit(renderer->queue, 1, &dummy_submit, renderer->fence) != VK_SUCCESS ||
+			vkWaitForFences(renderer->device, 1, &renderer->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+		fprintf(stderr, "vk: dummy texture submit failed\n");
+		vk_renderer_destroy(renderer);
+		return NULL;
+	}
+	vkResetFences(renderer->device, 1, &renderer->fence);
 	return renderer;
 }
 
@@ -618,6 +735,15 @@ void vk_renderer_destroy(struct vk_renderer *renderer) {
 		for (int i = 0; i < TARGET_COUNT; i++) {
 			destroy_target(renderer, &renderer->target_list[i]);
 		}
+		if (renderer->dummy_view != VK_NULL_HANDLE) {
+			vkDestroyImageView(renderer->device, renderer->dummy_view, NULL);
+		}
+		if (renderer->dummy_image != VK_NULL_HANDLE) {
+			vkDestroyImage(renderer->device, renderer->dummy_image, NULL);
+		}
+		if (renderer->dummy_memory != VK_NULL_HANDLE) {
+			vkFreeMemory(renderer->device, renderer->dummy_memory, NULL);
+		}
 		if (renderer->descriptor_pool != VK_NULL_HANDLE) {
 			vkDestroyDescriptorPool(renderer->device, renderer->descriptor_pool, NULL);
 		}
@@ -657,6 +783,13 @@ const char *vk_renderer_device_name(struct vk_renderer *renderer) {
 	return renderer->device_name;
 }
 
+//ダミーテクスチャをバインドする。単色描画でもサンプラーの
+//ディスクリプタセットが要るため、レンダーパス開始のたびに呼ぶ
+static void bind_dummy(struct vk_renderer *renderer) {
+	vkCmdBindDescriptorSets(renderer->command, VK_PIPELINE_BIND_POINT_GRAPHICS,
+		renderer->pipeline_layout, 0, 1, &renderer->dummy_set, 0, NULL);
+}
+
 void vk_begin(struct vk_renderer *renderer, int target_id, int width, int height, int premul,
 		int64_t clip_x0, int64_t clip_y0, int64_t clip_x1, int64_t clip_y1) {
 	struct vk_target *target = &renderer->target_list[target_id];
@@ -677,7 +810,10 @@ void vk_begin(struct vk_renderer *renderer, int target_id, int width, int height
 		info.width = (uint32_t)width;
 		info.height = (uint32_t)height;
 		info.layers = 1;
-		vkCreateFramebuffer(renderer->device, &info, NULL, &target->framebuffer);
+		if (vkCreateFramebuffer(renderer->device, &info, NULL, &target->framebuffer) != VK_SUCCESS) {
+			fprintf(stderr, "vk: framebuffer create failed\n");
+			exit(1);
+		}
 		target->width = width;
 		target->height = height;
 		target->initialized = 0;
@@ -686,6 +822,10 @@ void vk_begin(struct vk_renderer *renderer, int target_id, int width, int height
 	renderer->premul = premul;
 	if (clip_x0 < 0) clip_x0 = 0;
 	if (clip_y0 < 0) clip_y0 = 0;
+	if (clip_x0 > width) clip_x0 = width;
+	if (clip_y0 > height) clip_y0 = height;
+	if (clip_x1 < clip_x0) clip_x1 = clip_x0;
+	if (clip_y1 < clip_y0) clip_y1 = clip_y0;
 	if (clip_x1 > width) clip_x1 = width;
 	if (clip_y1 > height) clip_y1 = height;
 	renderer->clip_x0 = clip_x0;
@@ -696,6 +836,32 @@ void vk_begin(struct vk_renderer *renderer, int target_id, int width, int height
 		temp->used = 0;
 	}
 	vkResetDescriptorPool(renderer->device, renderer->descriptor_pool, 0);
+	//ダミーテクスチャのディスクリプタセットを確保し直す（プールリセットで無効になるため）
+	renderer->dummy_set = VK_NULL_HANDLE;
+	VkDescriptorSetAllocateInfo dummy_alloc;
+	memset(&dummy_alloc, 0, sizeof(dummy_alloc));
+	dummy_alloc.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+	dummy_alloc.descriptorPool = renderer->descriptor_pool;
+	dummy_alloc.descriptorSetCount = 1;
+	dummy_alloc.pSetLayouts = &renderer->descriptor_layout;
+	if (vkAllocateDescriptorSets(renderer->device, &dummy_alloc, &renderer->dummy_set) != VK_SUCCESS) {
+		fprintf(stderr, "vk: dummy descriptor set allocate failed\n");
+		exit(1);
+	}
+	VkDescriptorImageInfo dummy_image_info;
+	memset(&dummy_image_info, 0, sizeof(dummy_image_info));
+	dummy_image_info.sampler = renderer->sampler;
+	dummy_image_info.imageView = renderer->dummy_view;
+	dummy_image_info.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+	VkWriteDescriptorSet dummy_write;
+	memset(&dummy_write, 0, sizeof(dummy_write));
+	dummy_write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+	dummy_write.dstSet = renderer->dummy_set;
+	dummy_write.dstBinding = 0;
+	dummy_write.descriptorCount = 1;
+	dummy_write.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+	dummy_write.pImageInfo = &dummy_image_info;
+	vkUpdateDescriptorSets(renderer->device, 1, &dummy_write, 0, NULL);
 
 	vkResetCommandBuffer(renderer->command, 0);
 	VkCommandBufferBeginInfo begin_info;
@@ -731,6 +897,7 @@ void vk_begin(struct vk_renderer *renderer, int target_id, int width, int height
 	scissor.extent.width = (uint32_t)(clip_x1 - clip_x0);
 	scissor.extent.height = (uint32_t)(clip_y1 - clip_y0);
 	vkCmdSetScissor(renderer->command, 0, 1, &scissor);
+	bind_dummy(renderer);
 }
 
 static struct vk_push make_push(struct vk_renderer *renderer, int mode,
@@ -867,7 +1034,11 @@ static int ensure_temp_buffer(struct vk_renderer *renderer, struct vk_temp *temp
 		temp->memory = VK_NULL_HANDLE;
 		temp->buffer_size = 0;
 	}
-	if (create_buffer(renderer, size, usage,
+	//バッファはフレームをまたいで再利用され、転送元と頂点の両方に
+	//使われる。usageは作成時に固定なので両方付けておく。
+	//付け忘れたusageで使うとドライバによってはsegfaultする
+	if (create_buffer(renderer, size,
+			usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
 			VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
 			&temp->buffer, &temp->memory) == 0) {
 		return 0;
@@ -919,7 +1090,10 @@ void vk_draw_line(struct vk_renderer *renderer, int64_t x0, int64_t y0, int64_t 
 		return;
 	}
 	void *mapped = NULL;
-	vkMapMemory(renderer->device, temp->memory, 0, size, 0, &mapped);
+	if (vkMapMemory(renderer->device, temp->memory, 0, size, 0, &mapped) != VK_SUCCESS) {
+		free(point_list);
+		return;
+	}
 	memcpy(mapped, point_list, (size_t)size);
 	vkUnmapMemory(renderer->device, temp->memory);
 	free(point_list);
@@ -958,6 +1132,7 @@ static void reopen_render_pass(struct vk_renderer *renderer) {
 	scissor.extent.width = (uint32_t)(renderer->clip_x1 - renderer->clip_x0);
 	scissor.extent.height = (uint32_t)(renderer->clip_y1 - renderer->clip_y0);
 	vkCmdSetScissor(renderer->command, 0, 1, &scissor);
+	bind_dummy(renderer);
 }
 
 //アップロード済みテクスチャをディスクリプタに結び付ける。失敗したら0
@@ -1035,7 +1210,9 @@ static int upload_texture(struct vk_renderer *renderer, const void *pixels, int 
 		return 0;
 	}
 	void *mapped = NULL;
-	vkMapMemory(renderer->device, temp->memory, 0, size, 0, &mapped);
+	if (vkMapMemory(renderer->device, temp->memory, 0, size, 0, &mapped) != VK_SUCCESS) {
+		return 0;
+	}
 	const uint8_t *src = pixels;
 	uint8_t *dst = mapped;
 	for (int y = 0; y < height; y++) {
@@ -1165,19 +1342,28 @@ void vk_end(struct vk_renderer *renderer, uint32_t *dst, int dst_stride) {
 				VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT);
 		}
 	}
-	vkEndCommandBuffer(renderer->command);
+	if (vkEndCommandBuffer(renderer->command) != VK_SUCCESS) {
+		fprintf(stderr, "vk: command buffer end failed\n");
+		exit(1);
+	}
 	VkSubmitInfo submit;
 	memset(&submit, 0, sizeof(submit));
 	submit.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
 	submit.commandBufferCount = 1;
 	submit.pCommandBuffers = &renderer->command;
 	vkResetFences(renderer->device, 1, &renderer->fence);
-	vkQueueSubmit(renderer->queue, 1, &submit, renderer->fence);
-	vkWaitForFences(renderer->device, 1, &renderer->fence, VK_TRUE, UINT64_MAX);
+	if (vkQueueSubmit(renderer->queue, 1, &submit, renderer->fence) != VK_SUCCESS ||
+			vkWaitForFences(renderer->device, 1, &renderer->fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS) {
+		fprintf(stderr, "vk: queue submit failed\n");
+		exit(1);
+	}
 	if (readback) {
 		void *mapped = NULL;
 		VkDeviceSize size = (VkDeviceSize)clip_width * clip_height * 4;
-		vkMapMemory(renderer->device, renderer->readback_memory, 0, size, 0, &mapped);
+		if (vkMapMemory(renderer->device, renderer->readback_memory, 0, size, 0, &mapped) != VK_SUCCESS) {
+			fprintf(stderr, "vk: readback map failed\n");
+			exit(1);
+		}
 		const uint32_t *src = mapped;
 		for (int64_t y = 0; y < clip_height; y++) {
 			memcpy(dst + (size_t)(renderer->clip_y0 + y) * dst_stride + renderer->clip_x0,
