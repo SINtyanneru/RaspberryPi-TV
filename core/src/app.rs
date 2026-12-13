@@ -1,11 +1,11 @@
 //子アプリの走査・起動・RSDF通信を担当する。
 //子アプリとは長さプレフィクス(i32ビッグエンディアン)付きRSDFでやり取りする。
-//子の標準エラーは標準出力へ合流させる(旧Java版のredirectErrorStream(true)と同じ)
+//子の標準出力はRSDFプロトコル専用。標準エラーは別パイプで受けてログへ流す
+//(ドライバの警告文などが標準出力へ混ざるとフレーム長として誤読されるため)
 
 use std::collections::HashMap;
 use std::fs::File;
-use std::io::{self, Read, Write};
-use std::os::unix::io::FromRawFd;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Sender;
@@ -63,6 +63,27 @@ fn random_uuid() -> String {
 	)
 }
 
+
+//子アプリの標準エラーを1行ずつ読み、アプリ名付きでsinkへ渡す。
+//改行で終わらない最後の行も出す。空行は出さない
+fn read_stderr_loop(reader: impl Read, app_name: &str, sink: &mut dyn FnMut(String)) {
+	let mut reader = BufReader::new(reader);
+	loop {
+		let mut byte_list = Vec::new();
+		match reader.read_until(b'\n', &mut byte_list) {
+			Ok(0) => break,
+			Ok(_) => {
+				let line = String::from_utf8_lossy(&byte_list);
+				let line = line.trim_end_matches(['\r', '\n']);
+				if line.is_empty() == false {
+					sink(format!("{}: {}", app_name, line));
+				}
+			}
+			Err(_) => break,
+		}
+	}
+}
+
 impl AppManager {
 	//app/配下のディレクトリを走査し、meta.txt(NAME= / START=)を読む
 	pub fn init() -> io::Result<AppManager> {
@@ -109,24 +130,25 @@ impl AppManager {
 			Display::create_object(&ctx.display, DisplayObject::text(120, height / 2, 96, "起動中...", 0x00, 0x00, 0x00, 0xFF))?
 		};
 
-		//標準出力と標準エラーを1本のパイプへ合流させる
-		let mut fds = [0i32; 2];
-		if unsafe { libc::pipe(fds.as_mut_ptr()) } != 0 {
-			return Err(io::Error::last_os_error());
-		}
-		let read_end = unsafe { File::from_raw_fd(fds[0]) };
-		let write_end = unsafe { File::from_raw_fd(fds[1]) };
-		let stderr_end = write_end.try_clone()?;
-
+		//標準出力(プロトコル)と標準エラー(ログ)は別々のパイプにする
 		let mut child = Command::new(&app.start_cmd[0])
 			.args(&app.start_cmd[1..])
 			.current_dir(&app.working_dir)
 			.env("RTV_BASE_DIR", ctx.base_dir.to_string_lossy().as_ref())
 			.stdin(Stdio::piped())
-			.stdout(Stdio::from(write_end))
-			.stderr(Stdio::from(stderr_end))
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
 			.spawn()?;
 		let child_in = child.stdin.take();
+		let read_end = child.stdout.take().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "app stdout is not available"))?;
+		if let Some(stderr_end) = child.stderr.take() {
+			let app_name = app.name.clone();
+			std::thread::spawn(move || {
+				read_stderr_loop(stderr_end, &app_name, &mut |line| {
+					logger::print(Severity::Info, &line);
+				});
+			});
+		}
 		*self.app_out.lock().unwrap() = child_in;
 		*self.app_child.lock().unwrap() = Some(child);
 
@@ -138,7 +160,7 @@ impl AppManager {
 	}
 
 	//子アプリからのメッセージを読み続ける。EOFが終了の合図
-	fn read_loop(&self, mut reader: File, starting_text: DisplayObject, ctx: Arc<AppContext>) {
+	fn read_loop(&self, mut reader: impl Read, starting_text: DisplayObject, ctx: Arc<AppContext>) {
 		let mut fb_list: Vec<DisplayObject> = Vec::new();
 		let mut text_map: HashMap<i64, DisplayObject> = HashMap::new();
 		let mut starting_text = Some(starting_text);
@@ -301,5 +323,45 @@ mod test {
 		assert!(is_valid_frame_length(MAX_FRAME_LENGTH + 1) == false);
 		//JDKの警告文の先頭4バイト("WARN")は巨大な値になる
 		assert!(is_valid_frame_length(i32::from_be_bytes(*b"WARN")) == false);
+	}
+
+	#[test]
+	fn 標準エラーは行単位でログへ流れる() {
+		let input = "MESA-INTEL: warning: Haswell Vulkan support is incomplete\n\n最後の行(改行なし)";
+		let mut line_list: Vec<String> = Vec::new();
+		read_stderr_loop(input.as_bytes(), "partymode", &mut |line| line_list.push(line));
+		assert_eq!(line_list, vec![
+			"partymode: MESA-INTEL: warning: Haswell Vulkan support is incomplete".to_string(),
+			"partymode: 最後の行(改行なし)".to_string(),
+		]);
+	}
+
+	#[test]
+	fn 標準エラーへ警告を出す子プロセスでもプロトコルは壊れない() {
+		//標準エラーへ警告文、標準出力へRSDFフレームを出すダミーアプリ
+		let frame = crate::rsdf::encode(&dict(vec![("TYPE", RsdfValue::Str("READY".to_string()))]));
+		let mut child = Command::new("sh")
+			.args(["-c", "echo 'MESA-INTEL: warning: Haswell Vulkan support is incomplete' >&2; cat"])
+			.stdin(Stdio::piped())
+			.stdout(Stdio::piped())
+			.stderr(Stdio::piped())
+			.spawn()
+			.unwrap();
+		let mut child_in = child.stdin.take().unwrap();
+		child_in.write_all(&(frame.len() as i32).to_be_bytes()).unwrap();
+		child_in.write_all(&frame).unwrap();
+		drop(child_in);
+		let mut line_list: Vec<String> = Vec::new();
+		read_stderr_loop(child.stderr.take().unwrap(), "dummy", &mut |line| line_list.push(line));
+		let mut reader = child.stdout.take().unwrap();
+		let mut header = [0u8; 4];
+		reader.read_exact(&mut header).unwrap();
+		let length = i32::from_be_bytes(header);
+		assert!(is_valid_frame_length(length));
+		let mut body = vec![0u8; length as usize];
+		reader.read_exact(&mut body).unwrap();
+		assert_eq!(body, frame);
+		assert_eq!(line_list, vec!["dummy: MESA-INTEL: warning: Haswell Vulkan support is incomplete".to_string()]);
+		let _ = child.wait();
 	}
 }
