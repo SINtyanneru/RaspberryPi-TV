@@ -278,11 +278,23 @@ impl Display {
 		Ok(())
 	}
 
-	//プロセスを終了する。DRMを手放すので、画面はコンソールへ戻る
+	//プロセスを終了する。標準入力を閉じるとdisplay側が保存したCRTCを復元して
+	//自分で終了するので、それを待ってから戻る。いきなりkillすると復元処理が
+	//走らず、画面がコンソールへ戻らない
 	pub fn close(&mut self) {
 		self.out.take();
 		if let Some(mut child) = self.child.take() {
-			let _ = child.kill();
+			for _ in 0..200 {
+				match child.try_wait() {
+					Ok(Some(_)) => break,
+					Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+					Err(_) => break,
+				}
+			}
+			if matches!(child.try_wait(), Ok(None)) {
+				let _ = child.kill();
+				let _ = child.wait();
+			}
 		}
 		self.in_.take();
 	}

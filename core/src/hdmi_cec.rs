@@ -156,11 +156,22 @@ impl HdmiCec {
 		Ok(())
 	}
 
-	//プロセスを終了する
+	//プロセスを終了する。標準入力を閉じるとCEC側が片付けて自分で終了するので、
+	//それを待ってから戻る(display側と同じ理由でいきなりkillしない)
 	pub fn close(&self) {
 		self.out.lock().unwrap().take();
 		if let Some(mut child) = self.child.lock().unwrap().take() {
-			let _ = child.kill();
+			for _ in 0..200 {
+				match child.try_wait() {
+					Ok(Some(_)) => break,
+					Ok(None) => std::thread::sleep(std::time::Duration::from_millis(10)),
+					Err(_) => break,
+				}
+			}
+			if matches!(child.try_wait(), Ok(None)) {
+				let _ = child.kill();
+				let _ = child.wait();
+			}
 		}
 	}
 
