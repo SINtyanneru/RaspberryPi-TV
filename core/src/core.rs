@@ -47,6 +47,7 @@ fn now_ms() -> i64 {
 
 #[derive(Clone)]
 enum TopAction {
+	LaunchGui,
 	ExitCore,
 	Shutdown,
 	Reboot,
@@ -86,6 +87,7 @@ fn build_topmenu_category_list(app_list: &[crate::app::AppInfo]) -> Vec<TopMenuC
 			id: "POWER".to_string(),
 			name: "電源".to_string(),
 			item_list: vec![
+				TopMenuItem { id: "LAUNCH_GUI".to_string(), name: "GUIを起動".to_string(), action: Some(TopAction::LaunchGui) },
 				TopMenuItem { id: "EXIT_CORE".to_string(), name: "ラズパイTVを終了".to_string(), action: Some(TopAction::ExitCore) },
 				TopMenuItem { id: "SHUTDOWN".to_string(), name: "シャットダウン".to_string(), action: Some(TopAction::Shutdown) },
 				TopMenuItem { id: "REBOOT".to_string(), name: "再起動".to_string(), action: Some(TopAction::Reboot) },
@@ -160,6 +162,10 @@ pub struct Core {
 	//情報パネル
 	info_open: bool,
 	info_object_list: Vec<DisplayObject>,
+
+	//GUI起動パネル(VNCのURLを出してから決定で起動する)
+	gui_open: bool,
+	gui_object_list: Vec<DisplayObject>,
 
 	//GPU選択パネル
 	gpu_open: bool,
@@ -238,6 +244,8 @@ impl Core {
 			menu_url_qr_size: 0,
 			info_open: false,
 			info_object_list: Vec::new(),
+			gui_open: false,
+			gui_object_list: Vec::new(),
 			gpu_open: false,
 			gpu_object_list: Vec::new(),
 			gpu_cursor: None,
@@ -347,6 +355,37 @@ impl Core {
 		self.display.lock().unwrap().close();
 		if let Some(cec) = &self.hdmi_cec {
 			cec.close();
+		}
+		std::process::exit(0);
+	}
+
+	//GUI(KDE)を起動する。表示を閉じてCRTCを復元してから、別ユニットで
+	//startxを遅らせて起動し、自分は終了する。startx側の~/.xinitrcが
+	//x11vncも上げる前提。実行ユーザーはconfig.txtのGUI_USER(既定main)
+	pub fn launch_gui(&mut self) {
+		if self.dev {
+			println!("GUI起動は--devでは実行できません。");
+			return;
+		}
+		let user = setting::read_value(&self.base_dir, "GUI_USER").filter(|value| valid_user_name(value)).unwrap_or_else(|| "main".to_string());
+		let home = format!("/home/{}", user);
+		if self.runing_app {
+			let _ = self.exit_app();
+		}
+		self.display.lock().unwrap().close();
+		if let Some(cec) = &self.hdmi_cec {
+			cec.close();
+		}
+		let result = std::process::Command::new("systemd-run")
+			.args(gui_launch_arg_list(&user, &home))
+			.stdin(std::process::Stdio::null())
+			.stdout(std::process::Stdio::inherit())
+			.stderr(std::process::Stdio::inherit())
+			.status();
+		match result {
+			Ok(status) if status.success() => println!("GUIを起動しました(user={})", user),
+			Ok(status) => eprintln!("GUI起動に失敗: systemd-run exit={}", status),
+			Err(e) => eprintln!("GUI起動に失敗: {}", e),
 		}
 		std::process::exit(0);
 	}
@@ -492,6 +531,73 @@ impl Core {
 		Ok(())
 	}
 
+	//「GUIを起動」のパネルを開く。いきなり切り替えず、まずVNCのURLを出す
+	fn open_gui_panel(&mut self) -> io::Result<()> {
+		if self.gui_open {
+			return Ok(());
+		}
+		let url = vnc_url(&system_info::get_local_ip());
+		let display_width = self.display_width()?;
+		let display_height = self.display_height()?;
+		let title_size = display_height * 54 / 1080;
+		let text_size = display_height * 34 / 1080;
+		let url_size = display_height * 48 / 1080;
+		let hint_size = display_height * 28 / 1080;
+		let line_height = text_size + display_height * 26 / 1080;
+		let padding = display_height * 44 / 1080;
+		let qr_size = display_height * 240 / 1080;
+		let panel_width = display_width * 3 / 5;
+		let panel_height = padding * 2 + title_size + line_height * 2 + url_size + qr_size + hint_size + display_height * 40 / 1080;
+		let panel_x = (display_width - panel_width) / 2;
+		let panel_y = (display_height - panel_height) / 2;
+
+		let back = DisplayObject::rect(panel_x, panel_y, panel_width, panel_height, 0xFF, 0xFF, 0xFF, 0xE0);
+		back.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(back)?);
+
+		let text_x = panel_x + padding;
+		let mut y = panel_y + padding;
+		let title = DisplayObject::text(text_x, y, title_size, "GUIを起動", 0x00, 0x00, 0x00, 0xFF);
+		title.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(title)?);
+		y += title_size + (line_height - text_size);
+
+		let text = DisplayObject::text(text_x, y, text_size, "ラズパイTVを終了してGUIを起動します。VNCの接続先:", 0x00, 0x00, 0x00, 0xFF);
+		text.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(text)?);
+		y += line_height;
+
+		let url_text = DisplayObject::text(text_x, y, url_size, &url, 0x00, 0x00, 0x00, 0xFF);
+		url_text.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(url_text)?);
+		y += url_size + display_height * 20 / 1080;
+
+		let qr = DisplayObject::framebuffer(panel_x + (panel_width - qr_size) / 2, y, qr_size, qr_size, 300, 300);
+		qr.set_z(INFO_Z);
+		let qr = self.create(qr)?;
+		if let Err(e) = write_qr_frame_to(&url, &qr) {
+			eprintln!("VNC用QRコードの描画に失敗: {}", e);
+		}
+		self.gui_object_list.push(qr);
+		y += qr_size + display_height * 20 / 1080;
+
+		let hint = DisplayObject::text(text_x, y, hint_size, "決定キーで起動、戻るキーでキャンセル", 0x66, 0x66, 0x66, 0xFF);
+		hint.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(hint)?);
+
+		self.gui_open = true;
+		Ok(())
+	}
+
+	fn close_gui_panel(&mut self) -> io::Result<()> {
+		for object in &self.gui_object_list {
+			object.delete()?;
+		}
+		self.gui_object_list.clear();
+		self.gui_open = false;
+		Ok(())
+	}
+
 	//「使用GPU」の選択パネルを開く。先頭は自動、続いてVulkanデバイス一覧
 	fn open_gpu_setting(&mut self) -> io::Result<()> {
 		if self.gpu_open {
@@ -619,19 +725,8 @@ impl Core {
 
 	//QRコードのフレームをフレームバッファーへ流し込む
 	fn write_qr_frame(&self) -> io::Result<()> {
-		let frame = crate::qr::build_frame(&self.menu_url, 300).map_err(io::Error::other)?;
-		let socket_path = self.menu_url_qr.as_ref().and_then(|qr| qr.get_socket_path()).ok_or_else(|| io::Error::other("no qr fb"))?;
-		let mut channel: Option<UnixStream> = None;
-		for _ in 0..50 {
-			if let Ok(stream) = UnixStream::connect(&socket_path) {
-				channel = Some(stream);
-				break;
-			}
-			std::thread::sleep(Duration::from_millis(100));
-		}
-		let mut channel = channel.ok_or_else(|| io::Error::other("QR用フレームバッファーに接続できません"))?;
-		channel.write_all(&frame)?;
-		Ok(())
+		let qr = self.menu_url_qr.as_ref().ok_or_else(|| io::Error::other("no qr fb"))?;
+		write_qr_frame_to(&self.menu_url, qr)
 	}
 
 	fn draw_topmenu(&mut self) -> io::Result<()> {
@@ -944,6 +1039,11 @@ impl Core {
 
 	fn run_top_action(&mut self, action: TopAction) -> io::Result<()> {
 		match action {
+			TopAction::LaunchGui => {
+				if let Err(e) = self.open_gui_panel() {
+					logger::print_error("open_gui_panel", &e);
+				}
+			}
 			TopAction::ExitCore => self.exit_core(),
 			TopAction::Shutdown => self.shutdown_system(),
 			TopAction::Reboot => self.reboot_system(),
@@ -997,6 +1097,16 @@ impl Core {
 		//情報パネル表示中は、どのキーでも閉じる(キーは消費する)
 		if self.info_open {
 			let _ = self.close_info();
+			return Ok(());
+		}
+
+		//GUI起動パネル表示中は決定・戻るだけを受ける
+		if self.gui_open {
+			match keycode {
+				hdmi_cec::KEY_SELECT => self.launch_gui(),
+				hdmi_cec::KEY_BLUE | hdmi_cec::KEY_EXIT | hdmi_cec::KEY_BACKWARD => self.close_gui_panel()?,
+				_ => {}
+			}
 			return Ok(());
 		}
 
@@ -1167,6 +1277,53 @@ fn value_clamp(min: i64, value: i64) -> i64 {
 }
 
 //UDEV Gothicは全角=サイズ、半角=サイズ/2として幅を概算する
+//VNCの接続先URL(x11vncが実画面:0を5900番で共有する)
+fn vnc_url(ip: &str) -> String {
+	format!("vnc://{}:5900", ip)
+}
+
+//GUI実行ユーザー名として安全な形か(引数へそのまま渡すため)
+fn valid_user_name(user: &str) -> bool {
+	user.is_empty() == false && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+//systemd-runでstartxを別ユニットとして起動する引数。表示の復元が
+//終わるまで少し待ってからXを上げる。PAMName=loginで通常ログインと
+//同じセッション環境(XDG_RUNTIME_DIR等)にする
+fn gui_launch_arg_list(user: &str, home: &str) -> Vec<String> {
+	vec![
+		"--unit=raspberrypi-tv-gui.service".to_string(),
+		"--collect".to_string(),
+		format!("--uid={}", user),
+		format!("--gid={}", user),
+		format!("--working-directory={}", home),
+		format!("--setenv=HOME={}", home),
+		format!("--setenv=USER={}", user),
+		format!("--setenv=LOGNAME={}", user),
+		"--property=PAMName=login".to_string(),
+		"/bin/sh".to_string(),
+		"-c".to_string(),
+		"sleep 1; exec /usr/bin/startx -- :0 vt7".to_string(),
+	]
+}
+
+//QRコードのフレームを指定のフレームバッファーオブジェクトへ流し込む
+fn write_qr_frame_to(url: &str, qr: &DisplayObject) -> io::Result<()> {
+	let frame = crate::qr::build_frame(url, 300).map_err(io::Error::other)?;
+	let socket_path = qr.get_socket_path().ok_or_else(|| io::Error::other("no qr fb"))?;
+	let mut channel: Option<UnixStream> = None;
+	for _ in 0..50 {
+		if let Ok(stream) = UnixStream::connect(&socket_path) {
+			channel = Some(stream);
+			break;
+		}
+		std::thread::sleep(Duration::from_millis(100));
+	}
+	let mut channel = channel.ok_or_else(|| io::Error::other("QR用フレームバッファーに接続できません"))?;
+	channel.write_all(&frame)?;
+	Ok(())
+}
+
 fn text_width(text: &str, size: i64) -> i64 {
 	let mut width = 0i64;
 	for c in text.chars() {
@@ -1190,5 +1347,22 @@ mod test {
 		assert_eq!(category_list[0].item_list[0].name, "使用GPU");
 		assert_eq!(category_list[1].name, "電源");
 		assert_eq!(category_list[2].name, "アプリ");
+	}
+
+	#[test]
+	fn 電源メニューにguiを起動がある() {
+		let category_list = build_topmenu_category_list(&[]);
+		assert_eq!(category_list[1].item_list[0].name, "GUIを起動");
+	}
+
+	#[test]
+	fn vncのurlと起動引数() {
+		assert_eq!(vnc_url("192.168.100.160"), "vnc://192.168.100.160:5900");
+		assert!(valid_user_name("main"));
+		assert_eq!(valid_user_name("main; rm -rf /"), false);
+		assert_eq!(valid_user_name(""), false);
+		let arg_list = gui_launch_arg_list("main", "/home/main");
+		assert!(arg_list.contains(&"--uid=main".to_string()));
+		assert!(arg_list.last().unwrap().contains("startx -- :0 vt7"));
 	}
 }
