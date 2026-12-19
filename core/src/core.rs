@@ -1301,6 +1301,9 @@ fn gui_launch_arg_list(user: &str, home: &str) -> Vec<String> {
 		format!("--setenv=USER={}", user),
 		format!("--setenv=LOGNAME={}", user),
 		"--property=PAMName=login".to_string(),
+		//KDEログアウト(startx正常終了)でも起動失敗でもラズパイTVへ戻す
+		"--property=OnSuccess=raspberrypi-tv.service".to_string(),
+		"--property=OnFailure=raspberrypi-tv.service".to_string(),
 		"/bin/sh".to_string(),
 		"-c".to_string(),
 		"sleep 1; exec /usr/bin/startx -- :0 vt7".to_string(),
@@ -1364,5 +1367,7 @@ mod test {
 		let arg_list = gui_launch_arg_list("main", "/home/main");
 		assert!(arg_list.contains(&"--uid=main".to_string()));
 		assert!(arg_list.last().unwrap().contains("startx -- :0 vt7"));
+		assert!(arg_list.contains(&"--property=OnSuccess=raspberrypi-tv.service".to_string()));
+		assert!(arg_list.contains(&"--property=OnFailure=raspberrypi-tv.service".to_string()));
 	}
 }
