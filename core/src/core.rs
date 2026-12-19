@@ -531,12 +531,13 @@ impl Core {
 		Ok(())
 	}
 
-	//「GUIを起動」のパネルを開く。いきなり切り替えず、まずVNCのURLを出す
+	//「GUIを起動」のパネルを開く。いきなり切り替えず、まずMoonlightの接続先を出す
 	fn open_gui_panel(&mut self) -> io::Result<()> {
 		if self.gui_open {
 			return Ok(());
 		}
-		let url = vnc_url(&system_info::get_local_ip());
+		let ip = system_info::get_local_ip();
+		let url = sunshine_url(&ip);
 		let display_width = self.display_width()?;
 		let display_height = self.display_height()?;
 		let title_size = display_height * 54 / 1080;
@@ -547,7 +548,7 @@ impl Core {
 		let padding = display_height * 44 / 1080;
 		let qr_size = display_height * 240 / 1080;
 		let panel_width = display_width * 3 / 5;
-		let panel_height = padding * 2 + title_size + line_height * 2 + url_size + qr_size + hint_size + display_height * 40 / 1080;
+		let panel_height = padding * 2 + title_size + line_height * 2 + url_size + hint_size + qr_size + hint_size + display_height * 60 / 1080;
 		let panel_x = (display_width - panel_width) / 2;
 		let panel_y = (display_height - panel_height) / 2;
 
@@ -562,21 +563,26 @@ impl Core {
 		self.gui_object_list.push(self.create(title)?);
 		y += title_size + (line_height - text_size);
 
-		let text = DisplayObject::text(text_x, y, text_size, "ラズパイTVを終了してGUIを起動します。VNCの接続先:", 0x00, 0x00, 0x00, 0xFF);
+		let text = DisplayObject::text(text_x, y, text_size, "ラズパイTVを終了してGUIを起動します。Moonlightの接続先:", 0x00, 0x00, 0x00, 0xFF);
 		text.set_z(INFO_Z);
 		self.gui_object_list.push(self.create(text)?);
 		y += line_height;
 
-		let url_text = DisplayObject::text(text_x, y, url_size, &url, 0x00, 0x00, 0x00, 0xFF);
+		let url_text = DisplayObject::text(text_x, y, url_size, &ip, 0x00, 0x00, 0x00, 0xFF);
 		url_text.set_z(INFO_Z);
 		self.gui_object_list.push(self.create(url_text)?);
 		y += url_size + display_height * 20 / 1080;
+
+		let web_text = DisplayObject::text(text_x, y, hint_size, &format!("PIN入力・設定: {}", url), 0x00, 0x00, 0x00, 0xFF);
+		web_text.set_z(INFO_Z);
+		self.gui_object_list.push(self.create(web_text)?);
+		y += hint_size + display_height * 20 / 1080;
 
 		let qr = DisplayObject::framebuffer(panel_x + (panel_width - qr_size) / 2, y, qr_size, qr_size, 300, 300);
 		qr.set_z(INFO_Z);
 		let qr = self.create(qr)?;
 		if let Err(e) = write_qr_frame_to(&url, &qr) {
-			eprintln!("VNC用QRコードの描画に失敗: {}", e);
+			eprintln!("Sunshine用QRコードの描画に失敗: {}", e);
 		}
 		self.gui_object_list.push(qr);
 		y += qr_size + display_height * 20 / 1080;
@@ -1277,9 +1283,9 @@ fn value_clamp(min: i64, value: i64) -> i64 {
 }
 
 //UDEV Gothicは全角=サイズ、半角=サイズ/2として幅を概算する
-//VNCの接続先URL(x11vncが実画面:0を5900番で共有する)
-fn vnc_url(ip: &str) -> String {
-	format!("vnc://{}:5900", ip)
+//SunshineのWeb UI(PIN入力・設定用。Moonlightの接続先はIPそのもの)
+fn sunshine_url(ip: &str) -> String {
+	format!("https://{}:47990", ip)
 }
 
 //GUI実行ユーザー名として安全な形か(引数へそのまま渡すため)
@@ -1359,8 +1365,8 @@ mod test {
 	}
 
 	#[test]
-	fn vncのurlと起動引数() {
-		assert_eq!(vnc_url("192.168.100.160"), "vnc://192.168.100.160:5900");
+	fn sunshineのurlと起動引数() {
+		assert_eq!(sunshine_url("192.168.100.160"), "https://192.168.100.160:47990");
 		assert!(valid_user_name("main"));
 		assert_eq!(valid_user_name("main; rm -rf /"), false);
 		assert_eq!(valid_user_name(""), false);
