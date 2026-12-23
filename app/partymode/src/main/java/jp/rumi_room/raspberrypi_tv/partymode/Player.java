@@ -337,7 +337,8 @@ public class Player {
 		return subtitle_selected.get();
 	}
 
-	//字幕を選ぶ(-1で無し)。選んだ字幕はSRTへ変換して読み込む
+	//字幕を選ぶ(-1で無し)。位置や色を落とさないよう、元の形式のまま抽出して読む
+	//(ffmpegでSRT/VTTへ変換するとcue設定や色クラスが全部消えるため)
 	public static void set_subtitle(int index) {
 		UUID id = playing_id.get();
 		if (id == null) return;
@@ -358,16 +359,31 @@ public class Player {
 		if (pi.get_live()) return;
 
 		try {
-			Path srt_path = pi.get_file_path().getParent().resolve("subtitle-" + index + ".srt");
-			if (Files.exists(srt_path) == false) {
-				Process process = new ProcessBuilder("ffmpeg", "-y", "-v", "error", "-i", pi.get_file_path().toString(), "-map", "0:s:" + index, "-c:s", "srt", srt_path.toString()).start();
-				if (process.waitFor() != 0) {
-					return;
+			Map<String, Object> entry = subtitle_list.get().get(index);
+			String codec = String.valueOf(entry.get("CODEC"));
+			List<Subtitle.Cue> cue_list;
+			if (entry.get("PATH") != null) {
+				//動画と同じ場所に置かれた外部字幕ファイル(VTT/ASS/SRT)
+				String content = Files.readString(Path.of(String.valueOf(entry.get("PATH"))));
+				cue_list = parse_subtitle_content(codec, content);
+			} else {
+				int stream_index = ((Number) entry.get("STREAM_INDEX")).intValue();
+				String extension = subtitle_extension(codec);
+				Path subtitle_path = pi.get_file_path().getParent().resolve("subtitle-" + stream_index + extension);
+				if (Files.exists(subtitle_path) == false) {
+					//webvtt/ass/subripはコピー抽出で位置・色を保つ。それ以外はVTTへ変換する
+					String convert_codec = is_copyable_subtitle(codec) ? "copy" : "webvtt";
+					Process process = new ProcessBuilder("ffmpeg", "-y", "-v", "error", "-i", pi.get_file_path().toString(), "-map", "0:s:" + stream_index, "-c:s", convert_codec, subtitle_path.toString()).start();
+					if (process.waitFor() != 0) {
+						return;
+					}
 				}
+				//抽出している間に別の動画へ移っていたら適用しない
+				if (id.equals(playing_id.get()) == false) return;
+				cue_list = parse_subtitle_content(codec, Files.readString(subtitle_path));
 			}
-			//変換している間に別の動画へ移っていたら適用しない
 			if (id.equals(playing_id.get()) == false) return;
-			Subtitle.set_cue_list(Subtitle.parse_srt(Files.readString(srt_path)));
+			Subtitle.set_cue_list(cue_list);
 			subtitle_selected.set(index);
 		} catch (Exception ex) {
 			return;
@@ -398,9 +414,11 @@ public class Player {
 					entry.put("LANGUAGE", stream.path("tags").path("language").asText(""));
 					entry.put("TITLE", stream.path("tags").path("title").asText(""));
 					entry.put("CODEC", stream.path("codec_name").asText(""));
+					entry.put("STREAM_INDEX", list.size());
 					list.add(entry);
 				}
 			}
+			add_external_subtitles(pi, list);
 			subtitle_list.set(list);
 		} catch (Exception ex) {
 			try {
@@ -411,6 +429,80 @@ public class Player {
 			}
 		}
 		notify_position();
+	}
+
+	//コピー抽出で位置・色を保てる字幕コーデックか
+	private static boolean is_copyable_subtitle(String codec) {
+		return codec.equals("webvtt") || codec.equals("ass") || codec.equals("ssa") || codec.equals("subrip");
+	}
+
+	//抽出ファイルの拡張子。旧版のSRTキャッシュ(subtitle-N.srt)を
+	//位置・色の落ちたまま使い回さないよう、形式ごとに分ける
+	private static String subtitle_extension(String codec) {
+		if (codec.equals("ass") || codec.equals("ssa")) {
+			return ".ass";
+		}
+		if (codec.equals("subrip")) {
+			return ".srt";
+		}
+		return ".vtt";
+	}
+
+	private static List<Subtitle.Cue> parse_subtitle_content(String codec, String content) {
+		if (codec.equals("ass") || codec.equals("ssa")) {
+			return Subtitle.parse_ass(content);
+		}
+		if (codec.equals("subrip")) {
+			return Subtitle.parse_srt(content);
+		}
+		return Subtitle.parse_vtt(content);
+	}
+
+	//動画ファイルと同じディレクトリにある外部字幕(.vtt/.ass/.ssa/.srt)を候補へ足す
+	//自分で抽出したキャッシュ(subtitle-N.*)は除く
+	private static void add_external_subtitles(PlayItem pi, List<Map<String, Object>> list) {
+		try {
+			Path dir = pi.get_file_path().getParent();
+			if (dir == null || Files.isDirectory(dir) == false) {
+				return;
+			}
+			List<Path> path_list = new ArrayList<>();
+			try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+				for (Path path : stream) {
+					path_list.add(path);
+				}
+			}
+			path_list.sort(null);
+			for (Path path : path_list) {
+				String name = path.getFileName().toString();
+				String lower = name.toLowerCase();
+				if (lower.matches("subtitle-[0-9]+\\.(srt|vtt|ass)")) {
+					continue;
+				}
+				String codec = null;
+				if (lower.endsWith(".vtt")) {
+					codec = "webvtt";
+				} else if (lower.endsWith(".ass")) {
+					codec = "ass";
+				} else if (lower.endsWith(".ssa")) {
+					codec = "ssa";
+				} else if (lower.endsWith(".srt")) {
+					codec = "subrip";
+				}
+				if (codec == null || Files.isRegularFile(path) == false) {
+					continue;
+				}
+				Map<String, Object> entry = new HashMap<>();
+				entry.put("INDEX", list.size());
+				entry.put("LANGUAGE", "");
+				entry.put("TITLE", name);
+				entry.put("CODEC", codec);
+				entry.put("PATH", path.toString());
+				list.add(entry);
+			}
+		} catch (Exception ex) {
+			return;
+		}
 	}
 
 	//再生時計を位置msに合わせて張り直す(再生開始・シーク・再開のたびに呼ぶ)
