@@ -415,11 +415,17 @@ public class Player {
 					entry.put("TITLE", stream.path("tags").path("title").asText(""));
 					entry.put("CODEC", stream.path("codec_name").asText(""));
 					entry.put("STREAM_INDEX", list.size());
+					entry.put("FORCED", stream.path("disposition").path("forced").asInt(0) == 1);
 					list.add(entry);
 				}
 			}
 			add_external_subtitles(pi, list);
 			subtitle_list.set(list);
+			//日本語字幕があれば最初から選んでおく(手動で切ればその動画の間は切れたまま)
+			int japanese_index = pick_japanese_subtitle(list);
+			if (japanese_index >= 0) {
+				set_subtitle(japanese_index);
+			}
 		} catch (Exception ex) {
 			try {
 				Main.send_message(Main.message_map(
@@ -429,6 +435,59 @@ public class Player {
 			}
 		}
 		notify_position();
+	}
+
+	//自動で選ぶ日本語字幕のINDEXを返す。無ければ-1
+	//言語タグ(ja/jpn)を最優先し、題名の「日本語」「Japanese」や外部ファイル名の
+	//.ja.等も拾う。強制字幕(forced)とSDHは通常の日本語より後回しにする
+	//日本語が無くても外部字幕ファイルが1つだけ置かれていればそれを選ぶ
+	static int pick_japanese_subtitle(List<Map<String, Object>> list) {
+		int best_index = -1;
+		int best_score = 0;
+		int external_count = 0;
+		int external_index = -1;
+		for (Map<String, Object> entry : list) {
+			String codec = String.valueOf(entry.get("CODEC")).toLowerCase();
+			boolean external = entry.get("PATH") != null;
+			if (external) {
+				external_count++;
+				external_index = ((Number) entry.get("INDEX")).intValue();
+			}
+			//画像字幕は文字として読めないので自動選択の対象にしない
+			if (codec.equals("hdmv_pgs_subtitle") || codec.equals("dvd_subtitle") || codec.equals("dvb_subtitle") || codec.equals("xsub")) {
+				continue;
+			}
+			String language = String.valueOf(entry.get("LANGUAGE")).toLowerCase();
+			String title = String.valueOf(entry.get("TITLE")).toLowerCase();
+			int score = 0;
+			if (language.equals("ja") || language.equals("jpn") || language.equals("jp") || language.startsWith("ja-") || language.startsWith("ja_")) {
+				score = 100;
+			} else if (title.contains("日本語") || title.contains("japanese")) {
+				score = 90;
+			} else if (external && title.matches(".*(^|[._\\- ])(ja|jpn)([._\\- ].*)?$")) {
+				score = 100;
+			} else {
+				continue;
+			}
+			if (Boolean.TRUE.equals(entry.get("FORCED")) || title.contains("forced") || title.contains("強制")) {
+				score -= 40;
+			}
+			if (title.contains("sdh") || title.contains("聴覚")) {
+				score -= 10;
+			}
+			if (external) {
+				//置かれた外部ファイルは意図して用意したものとして少し優先する
+				score += 5;
+			}
+			if (score > best_score) {
+				best_score = score;
+				best_index = ((Number) entry.get("INDEX")).intValue();
+			}
+		}
+		if (best_index >= 0) {
+			return best_index;
+		}
+		return external_count == 1 ? external_index : -1;
 	}
 
 	//コピー抽出で位置・色を保てる字幕コーデックか
