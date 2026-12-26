@@ -44,11 +44,14 @@ public class Player {
 	//再生時計。基本はシステム時計(System.nanoTime、ナノ秒)で進め、
 	//再生位置・字幕・進捗通知のすべてをここから導く(ffmpegの-progressは使わない)。
 	//ただし音はDACのレートで進むため、AudioSyncの推定位置へ少しずつ寄せて同期させる
-	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime、
+	//clock_base_ms: 張り直し時点の再生位置、clock_start_ns: その時のnanoTime
+	//(0=ffmpeg起動直後で音声が流れ始めるのを待っている間。位置は進まない)、
 	//clock_pause_ns: 一時停止した時のnanoTime(0=停止していない)
 	private static AtomicLong clock_base_ms = new AtomicLong(0);
 	private static AtomicLong clock_start_ns = new AtomicLong(0);
 	private static AtomicLong clock_pause_ns = new AtomicLong(0);
+	//音声の開始を待つ期限。これを過ぎても音声位置が取れなければ時計を進め始める
+	private static AtomicLong clock_wait_deadline_ns = new AtomicLong(0);
 	//音声マスター時計と、その出力先ALSAカードの番号(-1は不明で補正しない)
 	private static AudioSync audio_sync = new AudioSync();
 	private static AtomicBoolean audio_hard_anchor = new AtomicBoolean(true);
@@ -165,12 +168,14 @@ public class Player {
 
 	//指定位置へシークする(再生中のffmpegを落として、次ループで-ss付きで起動し直す)
 	private static void seek_internal(long position_ms) {
-		if (playing_id.get() == null || playing_process.get() == null) {
+		if (playing_id.get() == null) {
 			return;
 		}
 		if (position_ms < 0) {
 			position_ms = 0;
 		}
+		//再起動の合間(プロセスが居ない間)のシークも取りこぼさない。
+		//再生ループが次の起動前に拾う
 		seek_request_ms.set(position_ms);
 		kill_playing();
 	}
@@ -213,11 +218,21 @@ public class Player {
 		}
 	}
 
-	//一時停止する(ffmpegへSIGSTOPを送る。映像も音声も同じプロセスなので同期は崩れない)
+	//一時停止する(ffmpegへSIGSTOPを送って画面を凍らせる)
+	//再開はSIGCONTではなく停止位置からの再起動で行う(play参照)
 	public static void pause() {
 		scan_rate.set(0);
+		if (paused.get()) return;
 		Process process = playing_process.get();
-		if (process == null || paused.get()) return;
+		if (process == null) {
+			//再起動の合間でも一時停止の意思だけ受け付ける(起動直後に止める)
+			if (playing_id.get() != null) {
+				clock_pause_ns.set(System.nanoTime());
+				paused.set(true);
+				notify_position();
+			}
+			return;
+		}
 
 		try {
 			new ProcessBuilder("kill", "-STOP", String.valueOf(process.pid())).start().waitFor();
@@ -235,7 +250,10 @@ public class Player {
 		}
 	}
 
-	//再生を再開する(SIGCONT)
+	//再生を再開する。ライブ以外はSIGCONTではなく、停止位置からffmpegを
+	//起動し直す。SIGCONTだと停止中にALSAバッファが吐き出されて音声だけ
+	//先へ進んだり、再開時のアンダーラン復帰で音声が遅れたりして、
+	//映像と音声のズレが再開のたびに変わってしまうため
 	public static void play() {
 		//スキャン中なら通常再生に戻る
 		scan_rate.set(0);
@@ -244,10 +262,24 @@ public class Player {
 			//何も再生していない時は、テストパターンのテストトーンを出す/止める
 			if (playing_id.get() == null) {
 				PatternTone.toggle_tone();
+			} else if (paused.get()) {
+				//再起動の合間の再開も取りこぼさない
+				long position_ms = clock_position_ms();
+				paused.set(false);
+				seek_internal(position_ms);
+				notify_position();
 			}
 			return;
 		}
 		if (paused.get() == false) return;
+
+		if (is_playing_live() == false) {
+			long position_ms = clock_position_ms();
+			paused.set(false);
+			seek_internal(position_ms);
+			notify_position();
+			return;
+		}
 
 		try {
 			new ProcessBuilder("kill", "-CONT", String.valueOf(process.pid())).start().waitFor();
@@ -565,10 +597,18 @@ public class Player {
 	}
 
 	//再生時計を位置msに合わせて張り直す(再生開始・シーク・再開のたびに呼ぶ)
+	//ffmpegの起動とシーク先のデコードにはばらつきがあるため、時計は
+	//音声が実際に流れ始めた時点(AudioSyncの最初の計測)から進める。
+	//起動前に時計を進めると、位置と字幕だけ先へ行ってシークのたびにズレる
 	private static void clock_reset(long base_ms) {
 		clock_base_ms.set(base_ms);
-		clock_start_ns.set(System.nanoTime());
 		clock_pause_ns.set(0);
+		if (audio_card_index.get() >= 0) {
+			clock_start_ns.set(0);
+			clock_wait_deadline_ns.set(System.nanoTime() + 2500000000L);
+		} else {
+			clock_start_ns.set(System.nanoTime());
+		}
 	}
 
 	//現在の再生位置をシステム時計から求める(一時停止中は止まった位置)
@@ -773,6 +813,11 @@ public class Player {
 					if (rate == 0 || playing_id.get() == null) {
 						continue;
 					}
+					//前回のシークの再起動が終わる前に次を重ねない
+					//(起動が間に合わないまま位置だけ進んでいくのを防ぐ)
+					if (clock_start_ns.get() == 0 && paused.get() == false) {
+						continue;
+					}
 					long position = get_position_ms();
 					long target;
 					if (rate > 0) {
@@ -808,11 +853,22 @@ public class Player {
 						if (paused.get() == false && playing_process.get() != null) {
 							long audio_position_ms = audio_sync.read_position_ms(audio_card_index.get());
 							if (audio_position_ms >= 0) {
-								long error_ms = audio_position_ms - clock_position_ms();
-								audio_offset_ms.set(error_ms);
 								audio_sample_ns.set(System.nanoTime());
-								boolean hard = audio_hard_anchor.getAndSet(false);
-								clock_base_ms.addAndGet(AudioSync.correction(error_ms, hard));
+								if (clock_start_ns.get() == 0) {
+									//音声が流れ始めた。ここを時計の起点にする
+									clock_base_ms.set(audio_position_ms);
+									clock_start_ns.set(System.nanoTime());
+									audio_hard_anchor.set(false);
+									audio_offset_ms.set(0);
+								} else {
+									long error_ms = audio_position_ms - clock_position_ms();
+									audio_offset_ms.set(error_ms);
+									boolean hard = audio_hard_anchor.getAndSet(false);
+									clock_base_ms.addAndGet(AudioSync.correction(error_ms, hard));
+								}
+							} else if (clock_start_ns.get() == 0 && System.nanoTime() > clock_wait_deadline_ns.get()) {
+								//音声位置が取れないまま期限を過ぎたら、諦めて時計を進める
+								clock_start_ns.set(System.nanoTime());
 							}
 						}
 						long position_ms = clock_position_ms();
@@ -946,21 +1002,47 @@ public class Player {
 				int exit_code = 0;
 				long start_offset_ms = 0;
 				while (true) {
+					//再起動の合間に来たシークを、起動前に拾う
+					if (seek_request_ms.get() >= 0) {
+						start_offset_ms = seek_request_ms.get();
+						seek_request_ms.set(-1);
+					}
 					List<String> command = FfmpegCommand.build(pi, stream_url_list, start_offset_ms, hw_decoder, AUDIO_DEVICE);
+					if (paused.get()) {
+						//一時停止中のシークは、音が漏れないよう起動前に止めた状態で始める
+						//(再開時に停止位置から起動し直すので、このffmpeg自体は動かさない)
+						List<String> stopped_command = new ArrayList<>();
+						stopped_command.add("sh");
+						stopped_command.add("-c");
+						stopped_command.add("kill -STOP $$; exec \"$@\"");
+						stopped_command.add("sh");
+						stopped_command.addAll(command);
+						command = stopped_command;
+					}
 
 					play_position_ms.set(start_offset_ms);
-					//再生時計をこの位置からシステム時計で進め始める
-					clock_reset(start_offset_ms);
-					//音声マスター時計もこのストリームに合わせて張り直す
+					//音声マスター時計をこのストリームに合わせて張り直してから、
+					//再生時計を張る(古いストリームの計測で時計が始まらないように)
 					audio_sync.reset_stream(start_offset_ms);
+					clock_reset(start_offset_ms);
 					audio_hard_anchor.set(true);
 					notify_position();
 
 					Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.to(Main.cache_dir.resolve("ffmpeg.log").toFile())).start();
 					playing_process.set(process);
+					//起動の合間に来たシーク/一時停止を取りこぼさない
+					if (seek_request_ms.get() >= 0) {
+						kill_playing();
+					} else if (paused.get()) {
+						try {
+							new ProcessBuilder("kill", "-STOP", String.valueOf(process.pid())).start().waitFor();
+						} catch (Exception ignored) {
+						}
+					}
 
 					exit_code = process.waitFor();
 					playing_process.set(null);
+					boolean was_paused = paused.get();
 					paused.set(false);
 
 					//停止要求が来ていたら終わる(待ちキューはstop側でクリア済み)
@@ -979,9 +1061,11 @@ public class Player {
 						break;
 					}
 					//シーク要求が来ていたら、同じ動画を指定位置から再生し直す
+					//一時停止中のシークは、再起動後も一時停止のままにする
 					if (seek_request_ms.get() >= 0) {
 						start_offset_ms = seek_request_ms.get();
 						seek_request_ms.set(-1);
+						paused.set(was_paused);
 						continue;
 					}
 					//ハードウェアデコードで異常終了したら、ソフトウェアデコードへ切り替えて再生し直す
